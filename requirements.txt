@@ -19,9 +19,9 @@ borgbackup==1.4.5 \
     --hash=sha256:e9de3b9b215e52be7ce08bdf41af8282b4c8356e5e4d7959e5d70c64144b025c \
     --hash=sha256:f026fb339b7b636b267426e9467eef2f6b6616a880f7224b1a77bc43c22bfc6a
     # via -r requirements.in
-borgmatic==2.2.0 \
-    --hash=sha256:2f3a1e8f697b267e64fac9aaec628e68f89075854807436956c64d3b8542af3b \
-    --hash=sha256:a6a4a9515379708cb56b1a7c431f4fe283cf57dc230b0dadc5e3ad8a9307f39b
+borgmatic==2.2.1 \
+    --hash=sha256:7fa21140cecedab49cb017b0ed0af1549807ea818c063884bbbf52984aa90e17 \
+    --hash=sha256:b43ec682140d4077cf791045dea94a168bedaef7c843eed7c96c80ebbb315b7b
     # via -r requirements.in
 certifi==2026.11.20 \
     --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f \
