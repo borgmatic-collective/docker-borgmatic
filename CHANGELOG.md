@@ -3,6 +3,23 @@ All notable changes to this project will be documented in this file.
  
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## 2026-12-02
+
+### Added
+
+- README: "KeePassXC credential support" section covering the opt-in `init-keepassxc-cli.sh` shim.
+- KeePassXC credential support via opt-in init script (`data/borgscripts/init-keepassxc-cli.sh`). Installs a `pykeepass`-backed shim at `/usr/local/bin/keepassxc-cli` that implements the exact CLI interface borgmatic calls, with no image bloat (~2 MB vs ~150 MB for the Alpine Qt6 package). See `data/borgscripts/KEEPASSXC-CLI.md` for setup.
+
+### Changed
+
+- CI: the Build job now waits for the Lint job as well as the package availability check.
+- `Dockerfile`: `UV_VERSION` 0.13.10 to 0.13.12.
+
+### Fixed
+
+- README: `borgmatic init` replaced with `borgmatic repo-create` in the first-run example.
+- `init-keepassxc-cli.sh`: renamed the single-entry variable `entries` to `entry`, and added a missing trailing newline (also in `KEEPASSXC-CLI.md`).
+
 ## 2026-10-31
 
 ### Fixed

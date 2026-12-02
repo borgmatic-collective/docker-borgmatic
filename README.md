@@ -57,7 +57,7 @@ docker compose up -d
 Initialise your Borg repository:
 
 ```console
-docker exec -it borgmatic borgmatic init --encryption repokey-blake2
+docker exec -it borgmatic borgmatic repo-create --encryption repokey-blake2
 ```
 
 Run a manual backup to verify everything works:
@@ -633,6 +633,69 @@ commands:
 ```
 
 > **Note:** If Redis is configured with `appendonly yes`, the AOF file is what matters, not dump.rdb. In that case, stop the container before backup and start it again after — the `docker-stop.sh` / `docker-start.sh` pair handles this if the Redis container carries the `backup` label.
+
+---
+
+## Native database backup (borgmatic)
+
+For PostgreSQL, MariaDB/MySQL, MongoDB, and SQLite, borgmatic has built-in support that dumps the database and includes the dump in the archive — no separate script needed. Example for PostgreSQL:
+
+```yaml
+postgresql_databases:
+    - name: mydb
+      hostname: db
+      username: postgres
+      password: ${POSTGRES_PASSWORD}
+      format: custom
+```
+
+See the [borgmatic database documentation](https://torsion.org/borgmatic/how-to/backup-your-databases/) for the full list of supported databases and options.
+
+---
+
+### Backing up Docker configuration
+
+Mount your compose files read-only into the container as a backup source:
+
+```yaml
+volumes:
+  - /opt/docker/mystack/docker-compose.yml:/mnt/source/docker/docker-compose.yml:ro
+  - /opt/docker/mystack/.env:/mnt/source/docker/.env:ro
+```
+
+Then include `/mnt/source/docker` in your `source_directories`. This ensures your Docker stack definition is included in every backup alongside your data.
+
+---
+
+## KeePassXC credential support
+
+borgmatic supports retrieving secrets from a KeePass database via the `{credential keepassxc ...}` syntax. Because Alpine's `keepassxc` package pulls in the full Qt6 GUI stack (~150 MB), this image ships an **opt-in shim** instead — a lightweight Python script backed by `pykeepass` that implements the exact CLI interface borgmatic expects.
+
+### Quick setup
+
+Mount the init script at startup:
+
+```yaml
+services:
+  borgmatic:
+    volumes:
+      - ./data/borgscripts/init-keepassxc-cli.sh:/custom-cont-init.d/init-keepassxc-cli.sh:ro
+      - /path/to/your/passwords.kdbx:/etc/borgmatic/passwords.kdbx:ro
+      - /path/to/your/passwords.keyx:/run/secrets/keepass.keyx:ro  # optional key file
+```
+
+Configure borgmatic:
+
+```yaml
+keepassxc:
+    database: /etc/borgmatic/passwords.kdbx
+    ask_for_password: false   # required for unattended/cron backups
+    key_file: /run/secrets/keepass.keyx
+
+encryption_passphrase: "{credential keepassxc /etc/borgmatic/passwords.kdbx MyBorgEntry}"
+```
+
+See [`data/borgscripts/KEEPASSXC-CLI.md`](data/borgscripts/KEEPASSXC-CLI.md) for full setup instructions, security notes, and database hook examples.
 
 ---
 

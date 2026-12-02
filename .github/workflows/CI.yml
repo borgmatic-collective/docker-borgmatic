@@ -124,13 +124,13 @@ jobs:
           find root -type f \( -name "run" -o -name "finish" \) \
             -exec shellcheck --shell=bash --exclude=SC1091,SC2086 {} +
           shellcheck --shell=bash root/usr/local/bin/borgmatic-start
-          shellcheck --shell=bash scripts/test-backup-restore.sh
           shellcheck --shell=bash scripts/check-python-version-sync.sh
+          shellcheck --shell=bash scripts/test-backup-restore.sh
 
   build:
     name: Build
     runs-on: ubuntu-latest
-    needs: package-availability
+    needs: [package-availability, lint]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
