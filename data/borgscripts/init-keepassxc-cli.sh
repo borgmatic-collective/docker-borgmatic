@@ -79,19 +79,19 @@ def main():
     # Search by title; support group/title path (e.g. "Group/Entry")
     parts = args.entry.rsplit("/", 1)
     if len(parts) == 2:
-        entries = kp.find_entries(title=parts[1], group=kp.find_groups(name=parts[0], first=True), first=True)
+        entry = kp.find_entries(title=parts[1], group=kp.find_groups(name=parts[0], first=True), first=True)
     else:
-        entries = kp.find_entries(title=args.entry, first=True)
+        entry = kp.find_entries(title=args.entry, first=True)
 
-    if entries is None:
+    if entry is None:
         print(f"Error: entry '{args.entry}' not found in database", file=sys.stderr)
         sys.exit(1)
 
-    if entries.password is None:
+    if entry.password is None:
         print(f"Error: attribute 'Password' not found on entry '{args.entry}'", file=sys.stderr)
         sys.exit(1)
 
-    print(entries.password)
+    print(entry.password)
 
 
 if __name__ == "__main__":
