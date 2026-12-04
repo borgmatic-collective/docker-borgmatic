@@ -24,10 +24,13 @@
     {
       "customType": "regex",
       "managerFilePatterns": ["/^Dockerfile$/"],
-      "matchStrings": ["ARG ALPINE_VERSION=(?<currentValue>[0-9.]+)"],
+      "description": "Track ARG ALPINE_VERSION against python:<PYTHON_VERSION>-alpine<x.y> tags, so Alpine bumps wait for the matching Python image",
+      "matchStrings": ["ARG ALPINE_VERSION=(?<currentValue>[0-9.]+)\\s+ARG PYTHON_VERSION=(?<pythonVersion>[0-9.]+)"],
       "depNameTemplate": "alpine",
+      "packageNameTemplate": "python",
       "datasourceTemplate": "docker",
-      "versioningTemplate": "loose"
+      "versioningTemplate": "loose",
+      "extractVersionTemplate": "^{{{pythonVersion}}}-alpine(?<version>\\d+\\.\\d+)$"
     },
     {
       "customType": "regex",
