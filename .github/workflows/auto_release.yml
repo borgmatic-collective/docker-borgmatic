@@ -1,0 +1,42 @@
+---
+name: 'Auto release on borgmatic bump'
+
+on:
+  workflow_run:
+    workflows: ["Docker CI"]
+    types: [completed]
+    branches: [master]
+
+permissions:
+  contents: write  # create the tag and release
+  actions: write   # dispatch build_new_version.yml
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    # Only for pushes that passed CI. Excludes fork PRs whose branch is also named master.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Create release if borgmatic version has no tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          VERSION=$(grep -oP '^borgmatic==\K[^\s;\\]+' requirements.txt)
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Bad borgmatic version: '$VERSION'"; exit 1; }
+
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "Release $VERSION already exists"
+            exit 0
+          fi
+
+          gh release create "$VERSION" --target "$SHA" --title "$VERSION" --generate-notes
+          # Tags pushed by GITHUB_TOKEN do not trigger 'on: push: tags', so start the build explicitly.
+          gh workflow run build_new_version.yml --ref "$VERSION"
