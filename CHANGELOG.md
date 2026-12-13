@@ -3,6 +3,29 @@ All notable changes to this project will be documented in this file.
  
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## 2026-12-12
+
+### Fixed (image)
+
+- `docker stop` killed a running backup about 3 s after SIGTERM whatever `stop_grace_period` was (S6's default `S6_KILL_GRACETIME` is 3000 ms and crond's children are not supervised by S6). `svc-cron/finish` now sends SIGTERM to `borgmatic-start` and waits until it has exited; `svc-cron/timeout-down` and the new `timeout-finish` are 0 (no S6 limit), so Docker's `stop_grace_period` is the only deadline.
+- `borgmatic-start`: waits for borgmatic again after forwarding a signal (it used to exit immediately) and returns borgmatic's own exit status.
+- `*_FILE` secrets (`BORG_*_FILE`, `YOUR_*_FILE`) are now expanded by `init-envfile`, together with `FILE__*`, instead of by `svc-cron/run`. Init scripts, `docker exec ... /command/with-contenv ...` and one-shot `docker run IMAGE borgmatic ...` commands all see them. `S6_CMD_WAIT_FOR_SERVICES=1` is set so that `S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0` takes effect and a command waits for init to finish.
+- `Dockerfile`: `TARGETARCH` is redeclared in the final stage (the apk cache id was `apk-` without it) and the unused `TARGETVARIANT` is gone.
+- `docker-compose.yml`: `container_name` is `borgmatic`, as the README's `docker exec borgmatic ...` commands assume. `.env.template` uses `TZ=Europe/London` like the README, and the restore compose uses `${TZ}`.
+
+### Security
+
+- s6-overlay tarballs are downloaded with `ADD --checksum`. `scripts/update-s6-checksums.sh` rewrites the hashes after a version bump; CI (`scripts/check-s6-checksums.sh`) fails if they no longer match the release.
+- `DEBUG_SECRETS` no longer prints secret values: it logs whether each passphrase variable is set and its length.
+- Added `.dockerignore` so a local build does not send `.git` or a repository under `data/` to the daemon.
+- Added `org.opencontainers.image.*` labels (`REVISION` build arg), explicit `openssh-client`, and removed the unused `logrotate` package.
+- `docker-compose.yml`: `no-new-privileges`, and a commented Docker secret example using `BORG_PASSPHRASE_FILE`.
+
+### Changed
+
+- README: "Signal handling", "Secret files" and "Manual commands with secrets" updated; the example configs, hook templates and `borgscripts/` are described as part of the repository, not the image.
+- CI: `CI.yml` has least-privilege `permissions`, `concurrency` cancel-in-progress, actions pinned by commit SHA, a Trivy scan job, an s6 checksum check and a one-shot secret test. `.trivyignore` lists two findings the repo cannot fix, each with a reason and an expiry.
+
 ## 2026-12-02
 
 ### Added

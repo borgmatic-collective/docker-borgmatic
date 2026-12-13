@@ -1,0 +1,6 @@
+# The build only COPYs requirements.txt and root/. Keep everything else out of
+# the context: data/ can hold a real Borg repository (VOLUME_TARGET defaults to
+# ./data/repository) and .git can be large.
+*
+!requirements.txt
+!root/

@@ -22,7 +22,7 @@ services:
     devices:
       - /dev/fuse:/dev/fuse
     environment:
-      - TZ=$TZ
+      - TZ=${TZ}
       - BORG_PASSPHRASE=${BORG_PASSPHRASE}
       # No scheduled backups from the restore container
       - CRON=false

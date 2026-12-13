@@ -9,6 +9,8 @@ on:
       - scripts/**
       - root/**
       - docker-compose*.yml
+      - .dockerignore
+      - .trivyignore
       - .github/workflows/CI.yml
   pull_request:
     paths:
@@ -18,8 +20,18 @@ on:
       - scripts/**
       - root/**
       - docker-compose*.yml
+      - .dockerignore
+      - .trivyignore
       - .github/workflows/CI.yml
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same ref makes an older run pointless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   IMAGE: borgmatic-test:ci
@@ -30,8 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
-
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Verify lockfile matches requirements.in
         run: bash scripts/check-lock-fresh.sh
 
@@ -97,10 +108,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
-
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Hadolint
-        uses: hadolint/hadolint-action@v3.5.0
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: Dockerfile
           config: .hadolint.yaml
@@ -115,6 +125,9 @@ jobs:
           echo "Latest:  $latest"
           [ "$current" = "$latest" ] || \
             { echo "::warning::S6 overlay is outdated ($current → $latest). Renovate should open a PR."; }
+
+      - name: Check s6-overlay checksums in the Dockerfile match the release
+        run: bash scripts/check-s6-checksums.sh
 
       - name: Check uv.toml Python version matches the Dockerfile
         run: bash scripts/check-python-version-sync.sh
@@ -133,13 +146,11 @@ jobs:
     needs: [package-availability, lint]
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
-
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: Dockerfile
@@ -153,11 +164,39 @@ jobs:
         run: docker save ${{ env.IMAGE }} | gzip > /tmp/borgmatic-image.tar.gz
 
       - name: Upload image artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: borgmatic-image
           path: /tmp/borgmatic-image.tar.gz
           retention-days: 1
+
+  scan:
+    name: Vulnerability scan
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: borgmatic-image
+          path: /tmp
+
+      - name: Load image
+        run: docker load < /tmp/borgmatic-image.tar.gz
+
+      # Fails on fixable HIGH/CRITICAL findings only. Unfixed ones cannot be
+      # acted on, and would make the job fail for reasons outside this repo.
+      - name: Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          exit-code: '1'
 
   test:
     name: Test
@@ -169,10 +208,9 @@ jobs:
       BORG_CI_PASSPHRASE_CMD: ci-passcommand-passphrase
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
-
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Download image
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: borgmatic-image
           path: /tmp
@@ -545,10 +583,27 @@ jobs:
             'until docker logs test-secret 2>&1 | grep -q "crond"; do sleep 1; done'
           logs=$(docker logs test-secret 2>&1)
           echo "$logs"
-          echo "$logs" | grep -q "Setting BORG_PASSPHRASE from the content of /run/secrets/passphrase" || \
+          echo "$logs" | grep -q "Set BORG_PASSPHRASE from the content of /run/secrets/passphrase" || \
             { echo "BORG_PASSPHRASE_FILE expansion not found"; exit 1; }
-          echo "$logs" | grep -q "Unsetting BORG_PASSPHRASE_FILE" || \
+          echo "$logs" | grep -q "Unset BORG_PASSPHRASE_FILE" || \
             { echo "BORG_PASSPHRASE_FILE was not unset after expansion"; exit 1; }
+
+      - name: BORG_PASSPHRASE_FILE is visible to a one-shot command and never logged
+        run: |
+          echo "supersecretpassphrase" > /tmp/test-passphrase
+          out=$(docker run --rm \
+            -e CRON=false \
+            -e DEBUG_SECRETS=true \
+            -e BORG_PASSPHRASE_FILE=/run/secrets/passphrase \
+            -v /tmp/test-passphrase:/run/secrets/passphrase:ro \
+            ${{ env.IMAGE }} sh -c 'echo "value=[$BORG_PASSPHRASE]"' 2>&1)
+          echo "$out"
+          echo "$out" | grep -q 'value=\[supersecretpassphrase\]' || \
+            { echo "one-shot command did not see BORG_PASSPHRASE"; exit 1; }
+          [ "$(echo "$out" | grep -c supersecretpassphrase)" = 1 ] || \
+            { echo "secret value was logged (DEBUG_SECRETS must not print values)"; exit 1; }
+          echo "$out" | grep -q "After: BORG_PASSPHRASE is set (21 chars)" || \
+            { echo "DEBUG_SECRETS summary missing"; exit 1; }
 
       - name: Missing secret file produces an error
         run: |
@@ -560,7 +615,7 @@ jobs:
             'until docker logs test-missing-secret 2>&1 | grep -q "crond"; do sleep 1; done'
           logs=$(docker logs test-missing-secret 2>&1)
           echo "$logs"
-          echo "$logs" | grep -q "Error: File /run/secrets/does-not-exist does not exist or is empty" || \
+          echo "$logs" | grep -q "Error: file /run/secrets/does-not-exist (from BORG_PASSPHRASE_FILE) does not exist or is empty" || \
             { echo "Expected error message for missing secret file not found"; exit 1; }
 
       # ---------------------------------------------------------------
