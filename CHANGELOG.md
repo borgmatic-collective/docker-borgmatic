@@ -5,6 +5,12 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
 ## 2026-12-12
 
+### Added
+
+- `docs/`: pages on the image build and startup order, a scheduled backup run, `docker stop` behaviour, the two secret-file mechanisms and the restore paths, each with an evidence table naming the file and line behind every claim. Upstream behaviour links to https://torsion.org/borgmatic/ instead of repeating it.
+- `docs/diagrams/`: three SVG diagrams with dark twins (backup run, `docker stop`, what the container touches).
+- README: "How a backup run works" section embedding the run diagram and linking to `docs/`.
+
 ### Fixed (image)
 
 - `docker stop` killed a running backup about 3 s after SIGTERM whatever `stop_grace_period` was (S6's default `S6_KILL_GRACETIME` is 3000 ms and crond's children are not supervised by S6). `svc-cron/finish` now sends SIGTERM to `borgmatic-start` and waits until it has exited; `svc-cron/timeout-down` and the new `timeout-finish` are 0 (no S6 limit), so Docker's `stop_grace_period` is the only deadline.
