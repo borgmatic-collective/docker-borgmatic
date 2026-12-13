@@ -3,6 +3,14 @@ All notable changes to this project will be documented in this file.
  
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## 2026-12-12
+
+### Added
+
+- `docs/`: pages on the image build and startup order, a scheduled backup run, `docker stop` behaviour, the two secret-file mechanisms and the restore paths, each with an evidence table naming the file and line behind every claim. Upstream behaviour links to https://torsion.org/borgmatic/ instead of repeating it.
+- `docs/diagrams/`: three SVG diagrams with dark twins (backup run, `docker stop`, what the container touches).
+- README: "How a backup run works" section embedding the run diagram and linking to `docs/`.
+
 ## 2026-12-02
 
 ### Added
