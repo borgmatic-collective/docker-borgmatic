@@ -13,7 +13,7 @@ Optional parts are dashed. Steps 3, 4, 6 and 7 only happen if you configured the
 
 | Step | What happens | Evidence |
 | :---: | --- | --- |
-| 1 | `crond` runs the schedule. The default command is `borgmatic-start --stats -v 0 2>&1` | `svc-cron/run:42,51`, `svc-cron/run:79` |
+| 1 | `crond` runs the schedule. The default command is `borgmatic-start --stats -v 0 2>&1` | `svc-cron/run:75,91`, `svc-cron/run:127` |
 | 2 | `borgmatic-start` starts `borgmatic "$@"` in the background and `wait`s for it | `root/usr/local/bin/borgmatic-start:5-6` |
 | 3 | A `before: everything` hook runs `docker-stop.sh`, which stops every running container labelled `backup` (60 s per container) | `data/borgscripts/docker-stop.sh:29-30`, README "docker-stop.sh" |
 | 4 | borgmatic sends the Healthchecks "start" ping. **Dotted: the order relative to step 3 is not shown by any file here** | README "Healthchecks.io", [upstream hook order](https://torsion.org/borgmatic/reference/configuration/command-hooks/#order-of-execution) |
@@ -59,7 +59,7 @@ An idle container still stops in about 3 s. A backup that outlasts `stop_grace_p
 
 ## Docker CLI support
 
-`DOCKERCLI=true` installs `docker-cli` and `docker-cli-compose` at container start (`init-custom-packages/run:4-6`), and the version banner reports them (`svc-cron/run:9-15`). The CLI only works if you also mount `/var/run/docker.sock` (`docker-compose.yml:21-22`). Mounting that socket gives the container control of the host's Docker, so enable it only if you use the stop/start hooks.
+`DOCKERCLI=true` installs `docker-cli` and `docker-cli-compose` at container start (`init-custom-packages/run:20-26`), and the version banner reports them (`svc-cron/run:24-30`). The CLI only works if you also mount `/var/run/docker.sock` (`docker-compose.yml:21-22`). Mounting that socket gives the container control of the host's Docker, so enable it only if you use the stop/start hooks.
 
 Labelled containers are found by `docker ps -q -f label=backup` (`docker-stop.sh:21,29`). The start script runs `docker compose --project-directory "$COMPOSE_DIR" start`, which restarts only containers that already exist and does not recreate or pull (`docker-start.sh:8-10,30`). Without the CLI, the README shows talking to the socket API directly.
 

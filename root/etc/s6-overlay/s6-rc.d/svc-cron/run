@@ -1,12 +1,27 @@
 #!/command/with-contenv bash
 
+. /usr/local/lib/docker-borgmatic/common.sh
+
+prefix="[svc-cron]"
+
+# valid_cron_schedule EXPR: BusyBox crond takes five fields (minute hour day
+# month weekday) or one @-macro. This catches typos; it does not range-check.
+valid_cron_schedule() {
+  local expr="$1" fields
+  [[ "$expr" == *$'\n'* ]] && return 1
+  [[ "$expr" =~ ^@(reboot|yearly|annually|monthly|weekly|daily|midnight|hourly)$ ]] && return 0
+  read -ra fields <<< "$expr"
+  [ "${#fields[@]}" -eq 5 ] || return 1
+  [[ "$expr" =~ ^[-0-9a-zA-Z*/,[:space:]]+$ ]]
+}
+
 # Version variables
 borgver=$(borg --version)
 borgmaticver=$(borgmatic --version)
 apprisever=$(apprise --version | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+')
 pythonver=$(python3 --version | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+')
 
-if [ "${DOCKERCLI}" == "true" ]; then
+if is_true "${DOCKERCLI}" && command -v docker > /dev/null; then
   dockerver=$(docker --version | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+')
   composever=$(docker compose version | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+')
 else
@@ -27,19 +42,44 @@ python $pythonver
 Time Zone: $TZ
 -----------------------------------"
 
-if [ -v EXTRA_PKGS ]; then
-  echo "Additional packages installed:
------------------------------------
-$(echo $EXTRA_PKGS | tr -s ' ' '\n')
------------------------------------"
+if is_true "${DOCKERCLI}" && ! command -v docker > /dev/null; then
+  init_error "$prefix" "DOCKERCLI is set but the Docker CLI is not installed (see the install error above)."
 fi
 
-if [[ "$CRON" = "false" ]]; then
+if [ -n "${EXTRA_PKGS//[[:space:]]/}" ]; then
+  read -ra pkgs <<< "$EXTRA_PKGS"
+  echo "Additional packages requested:
+-----------------------------------"
+  printf '%s\n' "${pkgs[@]}"
+  echo "-----------------------------------"
+fi
+
+# TZ is a zoneinfo name (Europe/London) or a POSIX string (CET-1CEST).
+if [ ! -e "/usr/share/zoneinfo/${TZ}" ] && [[ ! "$TZ" =~ [0-9] ]]; then
+  echo "$prefix WARNING: TZ='$TZ' is not a known time zone; cron will run in UTC."
+fi
+
+if [ -z "$CRON" ] && [ -n "$CRON_COMMAND" ]; then
+  echo "$prefix WARNING: CRON_COMMAND is ignored unless CRON is set."
+fi
+
+if [[ "${CRON,,}" = "false" ]]; then
     echo "Disabling cron, removing configuration"
     echo "# Cron disabled" > /etc/crontabs/root
-    echo "Cron is now disabled"
-elif [[ -v CRON ]]; then
+    if [ -n "$EXTRA_CRON" ]; then
+        echo "Default schedule disabled; only EXTRA_CRON jobs will run"
+    else
+        echo "Cron is now disabled"
+    fi
+elif [ -n "$CRON" ]; then
     CRON_COMMAND="${CRON_COMMAND:-"borgmatic-start --stats -v 0 2>&1"}"
+    if ! valid_cron_schedule "$CRON"; then
+        init_error "$prefix" "CRON='$CRON' is not a valid schedule (five fields or an @macro, for example '0 2 * * *'); crond will ignore this entry."
+    fi
+    if [[ "$CRON_COMMAND" == *$'\n'* ]]; then
+        init_error "$prefix" "CRON_COMMAND must be a single line; use EXTRA_CRON for more jobs."
+        CRON_COMMAND="${CRON_COMMAND%%$'\n'*}"
+    fi
     echo "${CRON} ${CRON_COMMAND}" > /etc/crontabs/root
     echo "Applying custom cron"
 else
@@ -52,7 +92,15 @@ else
     fi
 fi
 
-[ -v EXTRA_CRON ] && printf '\n%s\n' "$EXTRA_CRON" >> /etc/crontabs/root
+if [ -n "$EXTRA_CRON" ]; then
+    printf '\n%s\n' "$EXTRA_CRON" >> /etc/crontabs/root
+    while IFS= read -r line; do
+        [[ -z "${line//[[:space:]]/}" || "$line" =~ ^[[:space:]]*# || "$line" =~ ^[A-Za-z_]+= ]] && continue
+        sched=$(read -ra f <<< "$line"; if [[ "${f[0]}" == @* ]]; then echo "${f[0]}"; else echo "${f[*]:0:5}"; fi)
+        valid_cron_schedule "$sched" || \
+            init_error "$prefix" "EXTRA_CRON line '$line' does not start with a valid schedule."
+    done <<< "$EXTRA_CRON"
+fi
 
 crontab=$(crontab -l)
 

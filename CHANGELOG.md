@@ -3,6 +3,26 @@ All notable changes to this project will be documented in this file.
  
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## Unreleased
+
+### Added
+
+- `STRICT_INIT` (boolean): a failed package install, invalid `CRON`/`EXTRA_CRON` schedule, missing secret file or failing custom init script stops the container with exit code 1. Off by default. See `docs/options.md`.
+- Startup checks that only log: `TZ` not a known zone, `CRON_COMMAND` set without `CRON`, multi-line `CRON_COMMAND`, `EXTRA_CRON` lines without a valid schedule.
+- `apk add` is tried three times before giving up.
+
+### Changed
+
+- One boolean parser for every on/off option: `true`, `1`, `yes`, `on`, any case. `DOCKERCLI` used to accept only `true`, and `DEBUG_SECRETS` only `true` or `1`; both now accept the full set. Values that were off stay off.
+- An empty `CRON=` (for example `CRON=${CRON}` in a compose file) is now treated as unset and gets the default schedule; it used to write an invalid crontab line.
+- `CRON=false` is matched case-insensitively.
+
+### Fixed
+
+- A failing `EXTRA_PKGS` install (bad name, no network) used to leave the container running with no `crond`, so no backup ever ran. It is now logged as an error and cron starts (or, with `STRICT_INIT`, the container stops).
+- An unavailable Docker CLI no longer breaks the version banner.
+- Unquoted `$EXTRA_PKGS` in `svc-cron/run` (ShellCheck SC2086); CI no longer excludes SC2086.
+
 ## 2026-12-12
 
 ### Added

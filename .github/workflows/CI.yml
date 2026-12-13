@@ -135,8 +135,8 @@ jobs:
       - name: ShellCheck
         run: |
           find root -type f \( -name "run" -o -name "finish" \) \
-            -exec shellcheck --shell=bash --exclude=SC1091,SC2086 {} +
-          shellcheck --shell=bash root/usr/local/bin/borgmatic-start
+            -exec shellcheck --shell=bash --exclude=SC1091 {} +
+          shellcheck --shell=bash root/usr/local/bin/borgmatic-start root/usr/local/lib/docker-borgmatic/common.sh
           shellcheck --shell=bash scripts/check-python-version-sync.sh
           shellcheck --shell=bash scripts/test-backup-restore.sh
 
@@ -566,6 +566,57 @@ jobs:
             { echo "jq not found after install"; exit 1; }
           docker exec test-extra-pkgs nano --version || \
             { echo "nano not found after install"; exit 1; }
+
+      - name: Failed EXTRA_PKGS install is logged and cron still starts
+        run: |
+          docker run -d --name test-pkgs-fail -e EXTRA_PKGS="no-such-package-xyz" ${{ env.IMAGE }}
+          timeout 120 bash -c \
+            'until docker logs test-pkgs-fail 2>&1 | grep -q "crond (busybox"; do sleep 2; done'
+          logs=$(docker logs test-pkgs-fail 2>&1)
+          echo "$logs"
+          echo "$logs" | grep -q "ERROR: could not install EXTRA_PKGS" || \
+            { echo "Install failure was not reported"; exit 1; }
+
+      - name: STRICT_INIT stops the container when EXTRA_PKGS fails
+        run: |
+          docker run -d --name test-strict -e STRICT_INIT=true -e EXTRA_PKGS="no-such-package-xyz" ${{ env.IMAGE }}
+          code=$(timeout 120 docker wait test-strict)
+          docker logs test-strict 2>&1 | tail -5
+          [ "$code" = "1" ] || { echo "Expected exit code 1, got $code"; exit 1; }
+
+      - name: Invalid CRON is reported, and fatal under STRICT_INIT
+        run: |
+          docker run -d --name test-cron-bad -e CRON="0 2 * *" ${{ env.IMAGE }}
+          timeout 30 bash -c \
+            'until docker logs test-cron-bad 2>&1 | grep -q "crond (busybox"; do sleep 1; done'
+          docker logs test-cron-bad 2>&1 | grep -q "CRON='0 2 \* \*' is not a valid schedule" || \
+            { echo "Invalid CRON not reported"; exit 1; }
+          docker run -d --name test-cron-bad-strict -e CRON="0 2 * *" -e STRICT_INIT=yes ${{ env.IMAGE }}
+          code=$(timeout 60 docker wait test-cron-bad-strict)
+          [ "$code" = "1" ] || { echo "Expected exit code 1, got $code"; exit 1; }
+
+      - name: Empty CRON falls back to the default schedule; CRON_COMMAND alone warns
+        run: |
+          docker run -d --name test-cron-empty -e CRON= -e CRON_COMMAND=true ${{ env.IMAGE }}
+          timeout 30 bash -c \
+            'until docker logs test-cron-empty 2>&1 | grep -q "crond (busybox"; do sleep 1; done'
+          logs=$(docker logs test-cron-empty 2>&1)
+          echo "$logs"
+          echo "$logs" | grep -q "0 1 \* \* \* borgmatic-start" || { echo "Default schedule missing"; exit 1; }
+          echo "$logs" | grep -q "CRON_COMMAND is ignored unless CRON is set" || { echo "Warning missing"; exit 1; }
+
+      - name: Boolean options accept true, 1, yes and on in any case
+        run: |
+          for v in 1 YES On; do
+            docker run --rm --entrypoint bash ${{ env.IMAGE }} -c \
+              ". /usr/local/lib/docker-borgmatic/common.sh; is_true '$v'" || { echo "$v rejected"; exit 1; }
+          done
+          for v in 0 no off false ""; do
+            if docker run --rm --entrypoint bash ${{ env.IMAGE }} -c \
+              ". /usr/local/lib/docker-borgmatic/common.sh; is_true '$v'"; then
+              echo "'$v' accepted"; exit 1
+            fi
+          done
 
       # ---------------------------------------------------------------
       # Secret file expansion

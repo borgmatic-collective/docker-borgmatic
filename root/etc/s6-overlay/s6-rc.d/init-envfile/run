@@ -10,6 +10,8 @@
 # Values are written to /run/s6/container_environment, which is what
 # `with-contenv` reads.
 
+. /usr/local/lib/docker-borgmatic/common.sh
+
 env_dir=/run/s6/container_environment
 
 # DEBUG_SECRETS logs only whether each variable is set and how long it is.
@@ -26,7 +28,7 @@ debug_secrets() {
   done
 }
 
-[[ "${DEBUG_SECRETS}" = "true" || "${DEBUG_SECRETS}" = "1" ]] && debug_secrets "Before"
+is_true "${DEBUG_SECRETS}" && debug_secrets "Before"
 
 # FILE__NAME=/path
 mapfile -t file_vars < <(compgen -e | grep '^FILE__')
@@ -46,6 +48,7 @@ for var_name in "${file_vars[@]}"; do
     echo "[init-envfile] Unset $var_name"
   else
     echo "[init-envfile] Warning: $var_name points to $var_value which does not exist, skipping"
+    init_error "[init-envfile]" "$var_name points to a missing file"
   fi
 done
 
@@ -66,10 +69,11 @@ while IFS= read -r var_name; do
     echo "[init-envfile] Unset $var_name"
   else
     echo "[init-envfile] Error: file $var_value (from $var_name) does not exist or is empty."
+    init_error "[init-envfile]" "$var_name points to a missing or empty file"
   fi
 done < <(compgen -e | grep -E '^(BORG|YOUR)')
 
-if [[ "${DEBUG_SECRETS}" = "true" || "${DEBUG_SECRETS}" = "1" ]]; then
+if is_true "${DEBUG_SECRETS}"; then
   # Re-read the container environment: the exports above only affect files.
   for f in BORG_PASSPHRASE YOUR_PASSPHRASE; do
     [ -f "$env_dir/$f" ] && export "$f=$(cat "$env_dir/$f")"
