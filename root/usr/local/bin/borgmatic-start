@@ -1,17 +1,83 @@
 #!/command/with-contenv bash
 
-trap 'echo "[borgmatic] Caught signal, forwarding to borgmatic (PID $borgmatic_pid)..."; kill -TERM $borgmatic_pid 2>/dev/null' TERM INT HUP
+. /usr/local/lib/docker-borgmatic/common.sh
 
-borgmatic "$@" &
-borgmatic_pid=$!
-wait $borgmatic_pid
+prefix="[borgmatic-start]"
+state_dir=/root/.local/state/borgmatic
+child=""
+got_signal=""
+
+# shellcheck disable=SC2329  # called through trap
+on_signal() {
+  got_signal=1
+  echo "[borgmatic] Caught signal, forwarding to borgmatic (PID ${child:-none})..."
+  [ -n "$child" ] && kill -TERM "$child" 2>/dev/null
+}
+trap on_signal TERM INT HUP
+
+# BORGMATIC_LOCK: skip this run when another borgmatic-start still holds the
+# lock (a slow backup meeting the next cron tick). The lock is a file lock held
+# on fd 9, which borgmatic inherits, so it lasts as long as borgmatic runs.
+if is_true "${BORGMATIC_LOCK}"; then
+  exec 9> /run/borgmatic-start.lock
+  if ! flock -n 9; then
+    echo "$prefix Another backup is still running (BORGMATIC_LOCK); skipping this run."
+    exit 75
+  fi
+fi
+
+# CRON_JITTER=N: sleep a random 0..N seconds first, so many containers do not
+# hit the repository host together. Only without a terminal, so an interactive
+# `docker exec -it` is never delayed.
+if [[ "${CRON_JITTER}" =~ ^[0-9]+$ ]] && [ "${CRON_JITTER}" -gt 0 ] && [ ! -t 0 ]; then
+  delay=$(((RANDOM * 32768 + RANDOM) % (CRON_JITTER + 1)))
+  echo "$prefix CRON_JITTER: waiting ${delay}s before starting."
+  sleep "$delay" &
+  child=$!
+  wait "$child"
+  [ -n "$got_signal" ] && exit 143
+  child=""
+elif [ -n "${CRON_JITTER}" ] && [[ ! "${CRON_JITTER}" =~ ^[0-9]+$ ]]; then
+  echo "$prefix WARNING: CRON_JITTER='${CRON_JITTER}' is not a number of seconds; ignoring."
+fi
+
+cmd=(borgmatic "$@")
+
+# IONICE: idle | best-effort[:0-7] | realtime[:0-7]. NICE: -20..19.
+if [ -n "${IONICE}" ]; then
+  class="${IONICE%%:*}"
+  level="${IONICE#*:}"
+  [ "$level" = "$IONICE" ] && level=4
+  case "$class" in
+    idle) cmd=(ionice -c 3 "${cmd[@]}") ;;
+    best-effort) cmd=(ionice -c 2 -n "$level" "${cmd[@]}") ;;
+    realtime) cmd=(ionice -c 1 -n "$level" "${cmd[@]}") ;;
+    *) echo "$prefix WARNING: IONICE='${IONICE}' not understood (use idle, best-effort[:0-7] or realtime[:0-7]); ignoring." ;;
+  esac
+fi
+if [ -n "${NICE}" ]; then
+  if [[ "${NICE}" =~ ^-?[0-9]+$ ]]; then
+    cmd=(nice -n "$NICE" "${cmd[@]}")
+  else
+    echo "$prefix WARNING: NICE='${NICE}' is not a number; ignoring."
+  fi
+fi
+
+"${cmd[@]}" &
+child=$!
+wait "$child"
 status=$?
 
 # `wait` returns early (status > 128) when a trapped signal arrives. Wait again
 # so this wrapper stays alive until borgmatic has actually exited; the S6
 # shutdown in svc-cron/finish relies on that.
-if [ "$status" -gt 128 ] && kill -0 "$borgmatic_pid" 2>/dev/null; then
-  wait $borgmatic_pid
+if [ "$status" -gt 128 ] && kill -0 "$child" 2>/dev/null; then
+  wait "$child"
   status=$?
+fi
+
+# Record the last successful run for HEALTHCHECK_MAX_AGE (see healthcheck).
+if [ "$status" -eq 0 ]; then
+  date +%s > "$state_dir/last-success" 2>/dev/null || true
 fi
 exit $status

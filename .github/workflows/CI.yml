@@ -136,7 +136,7 @@ jobs:
         run: |
           find root -type f \( -name "run" -o -name "finish" \) \
             -exec shellcheck --shell=bash --exclude=SC1091 {} +
-          shellcheck --shell=bash root/usr/local/bin/borgmatic-start root/usr/local/lib/docker-borgmatic/common.sh
+          shellcheck --shell=bash --exclude=SC1091 root/usr/local/bin/borgmatic-start root/usr/local/bin/healthcheck root/usr/local/lib/docker-borgmatic/common.sh
           shellcheck --shell=bash scripts/check-python-version-sync.sh
           shellcheck --shell=bash scripts/test-backup-restore.sh
 
@@ -706,6 +706,71 @@ jobs:
             { echo "SIGTERM was not forwarded to borgmatic"; exit 1; }
 
       # ---------------------------------------------------------------
+      # Health check, overlap lock, jitter, real SIGTERM path
+      # ---------------------------------------------------------------
+
+      - name: HEALTHCHECK reports healthy while crond runs, and checks last-success age
+        run: |
+          docker run -d --name test-health -e CRON=false -e HEALTHCHECK_MAX_AGE=1h \
+            --health-interval=3s ${{ env.IMAGE }}
+          timeout 60 bash -c \
+            'until [ "$(docker inspect -f "{{.State.Health.Status}}" test-health)" = healthy ]; do sleep 2; done'
+          docker exec test-health sh -c 'mkdir -p /root/.local/state/borgmatic; echo $(( $(date +%s) - 7200 )) > /root/.local/state/borgmatic/last-success'
+          if docker exec -e HEALTHCHECK_MAX_AGE=1h test-health healthcheck; then
+            echo "A 2 h old success should fail a 1 h limit"; exit 1
+          fi
+          docker exec -e HEALTHCHECK_MAX_AGE=3h test-health healthcheck
+          docker exec test-health borgmatic-start --version
+          age=$(docker exec test-health sh -c 'echo $(( $(date +%s) - $(cat /root/.local/state/borgmatic/last-success) ))')
+          [ "$age" -lt 60 ] || { echo "borgmatic-start did not record a fresh success ($age s)"; exit 1; }
+
+      - name: BORGMATIC_LOCK skips a run while the lock is held; CRON_JITTER delays
+        run: |
+          docker run -d --name test-lock -e CRON=false -e BORGMATIC_LOCK=true -e CRON_JITTER=2 ${{ env.IMAGE }}
+          timeout 60 bash -c 'until docker exec test-lock pgrep -x crond >/dev/null 2>&1; do sleep 1; done'
+          out=$(docker exec test-lock bash -c 'exec 9>/run/borgmatic-start.lock; flock -n 9; borgmatic-start --version; echo "rc=$?"' 2>&1)
+          echo "$out"
+          echo "$out" | grep -q "skipping this run" || { echo "Lock was not honoured"; exit 1; }
+          echo "$out" | grep -q "rc=75" || { echo "Expected exit code 75"; exit 1; }
+          docker exec test-lock borgmatic-start --version 2>&1 | grep -q "CRON_JITTER: waiting" || \
+            { echo "Jitter line missing"; exit 1; }
+
+      - name: docker stop during a running backup waits for it and exits cleanly
+        run: |
+          mkdir -p /tmp/sig/cfg /tmp/sig/repo /tmp/sig/src
+          echo data > /tmp/sig/src/file
+          cat > /tmp/sig/cfg/config.yaml <<'CFG'
+          source_directories: [/mnt/source]
+          repositories:
+            - path: /mnt/repo
+              label: r
+          archive_name_format: 'sig-{now}'
+          commands:
+            - before: action
+              when: [create]
+              run:
+                - sleep 300
+          CFG
+          docker run -d --name test-stop -e CRON=false -e BORG_PASSPHRASE=ci-stop-test \
+            -v /tmp/sig/cfg:/etc/borgmatic.d -v /tmp/sig/repo:/mnt/repo -v /tmp/sig/src:/mnt/source:ro \
+            ${{ env.IMAGE }}
+          timeout 60 bash -c 'until docker exec test-stop pgrep -x crond >/dev/null 2>&1; do sleep 1; done'
+          docker exec test-stop borgmatic repo-create --encryption repokey
+          docker exec -d test-stop borgmatic-start --verbosity 1 create
+          timeout 30 bash -c 'until docker exec test-stop pgrep -f "sleep 300" >/dev/null 2>&1; do sleep 1; done'
+          start=$(date +%s)
+          docker stop -t 120 test-stop
+          took=$(( $(date +%s) - start ))
+          code=$(docker inspect -f '{{.State.ExitCode}}' test-stop)
+          logs=$(docker logs test-stop 2>&1)
+          echo "$logs" | tail -5
+          echo "stop took ${took}s, exit code ${code}"
+          echo "$logs" | grep -q "Waiting for a running borgmatic backup to finish" || { echo "Did not wait for the backup"; exit 1; }
+          echo "$logs" | grep -q "borgmatic finished" || { echo "Backup did not finish"; exit 1; }
+          [ "$took" -lt 60 ] || { echo "docker stop was not prompt (SIGTERM not forwarded?)"; exit 1; }
+          [ "$code" = "0" ] || { echo "Expected exit code 0, got $code"; exit 1; }
+
+      # ---------------------------------------------------------------
       # FILE__VARNAME secret injection (init-envfile S6 service)
       # ---------------------------------------------------------------
 
@@ -745,7 +810,8 @@ jobs:
         if: always()
         run: |
           docker rm -f \
-            test-versions \
+            test-versions test-pkgs-fail test-strict test-cron-bad test-cron-bad-strict test-cron-empty \
+            test-health test-lock test-stop \
             test-cron \
             test-cron-default \
             test-cron-false \

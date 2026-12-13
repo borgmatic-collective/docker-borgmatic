@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Image HEALTHCHECK. Healthy when crond is running and, if HEALTHCHECK_MAX_AGE
+# is set, a borgmatic-start run succeeded within that time.
+#   HEALTHCHECK_MAX_AGE=90000   seconds, or with a suffix: 90s, 30m, 25h, 2d
+
+if ! pgrep -x crond > /dev/null; then
+  echo "unhealthy: crond is not running"
+  exit 1
+fi
+
+[ -z "${HEALTHCHECK_MAX_AGE}" ] && exit 0
+
+if [[ ! "${HEALTHCHECK_MAX_AGE}" =~ ^([0-9]+)([smhd]?)$ ]]; then
+  echo "unhealthy: HEALTHCHECK_MAX_AGE='${HEALTHCHECK_MAX_AGE}' is not a number with an optional s, m, h or d"
+  exit 1
+fi
+max="${BASH_REMATCH[1]}"
+case "${BASH_REMATCH[2]}" in
+  m) max=$((max * 60)) ;;
+  h) max=$((max * 3600)) ;;
+  d) max=$((max * 86400)) ;;
+esac
+
+now=$(date +%s)
+stamp=/root/.local/state/borgmatic/last-success
+if [ -s "$stamp" ]; then
+  last=$(cat "$stamp")
+  what="last successful backup"
+else
+  # No success recorded yet: count from container start.
+  last=$(stat -c %Y /run/s6/container_environment)
+  what="container start (no successful backup yet)"
+fi
+age=$((now - last))
+if [ "$age" -gt "$max" ]; then
+  echo "unhealthy: ${what} was ${age}s ago, limit ${max}s"
+  exit 1
+fi

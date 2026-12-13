@@ -16,6 +16,17 @@ Every variable this image reads. For Borg and borgmatic's own environment variab
 | `EXTRA_PKGS` | `init-custom-packages/run` | Space-separated Alpine packages, installed at every start. Entries starting with `-` are rejected |
 | `DEBUG_SECRETS` | `init-envfile/run` | Boolean. Logs whether passphrase variables are set and their length, never the values |
 | `STRICT_INIT` | `common.sh` | Boolean. Turns the logged errors below into a stop with exit code 1 |
+| `HEALTHCHECK_MAX_AGE` | `healthcheck` | Seconds, or with a suffix `s`, `m`, `h`, `d` (`25h`). The image health check then also fails when no `borgmatic-start` run has succeeded within that time. Counted from container start until the first success. Off when unset |
+| `BORGMATIC_LOCK` | `borgmatic-start` | Boolean. A run that finds another `borgmatic-start` still running logs a line and exits 75 instead of starting a second borgmatic. Per container: Borg's own repository lock still guards shared repositories |
+| `CRON_JITTER` | `borgmatic-start` | Seconds. Sleeps a random 0 to N seconds before borgmatic starts. Skipped when stdin is a terminal (`docker exec -it`) |
+| `NICE` | `borgmatic-start` | `nice` value for borgmatic, for example `10` |
+| `IONICE` | `borgmatic-start` | `idle`, `best-effort[:0-7]` or `realtime[:0-7]`, using BusyBox `ionice` |
+
+## Health check and "last success"
+
+The image has a `HEALTHCHECK` (`Dockerfile:115-118`, script `root/usr/local/bin/healthcheck`): every 60 s it passes while `crond` runs. The five-minute start period covers package installs. With `HEALTHCHECK_MAX_AGE` it also fails when the last successful `borgmatic-start` run (a timestamp in `/root/.local/state/borgmatic/last-success`, on the state volume) is older than the limit. Any `borgmatic-start` invocation that exits 0 counts, including `list`; use one dedicated cron job per kind of work if that matters. A stale or absent container-wide health status only matters if something reads it (Compose `depends_on: condition: service_healthy`, autoheal tools, monitoring).
+
+The shared option behaviours (lock, jitter, nice) only apply to commands that go through `borgmatic-start`, which is the default cron command. A one-shot `docker run IMAGE borgmatic ...` calls `borgmatic` directly and is unaffected. Variables are read from the container environment, so set them on the container, not with `docker exec -e`.
 
 ## Failure handling and `STRICT_INIT`
 

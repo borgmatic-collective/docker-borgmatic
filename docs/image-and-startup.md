@@ -12,7 +12,7 @@ The [`Dockerfile`](../Dockerfile) is multi-stage and multi-arch (`linux/amd64`, 
 | S6 overlay | Four tarballs downloaded with `ADD --checksum` (the build fails if a download does not match the pinned SHA-256) and unpacked over `/`. `scripts/update-s6-checksums.sh` rewrites the hashes after a version bump | `Dockerfile:79-94` |
 | Python packages | `requirements.txt` installed with `uv pip install --require-hashes`. Then `borgmatic-bash-completion` is added and the borgmatic entry point is renamed to `borgmatic.bin` | `Dockerfile:96-107` |
 | Overlay files | `root/` copied over `/` with mode `744`. This supplies the s6 services, `borgmatic-start`, and a small `borgmatic` wrapper that `exec`s `borgmatic.bin` | `Dockerfile:109`, `root/usr/local/bin/borgmatic` |
-| Volumes and entrypoint | Three `VOLUME`s (borgmatic state, Borg config, Borg cache), `ENTRYPOINT ["/init"]` | `Dockerfile:111-115` |
+| Volumes and entrypoint | Three `VOLUME`s (borgmatic state, Borg config, Borg cache), `ENTRYPOINT ["/init"]`, and a `HEALTHCHECK` | `Dockerfile:111-120` |
 
 The image carries `org.opencontainers.image.*` labels (`Dockerfile:37-41`); `REVISION` is a build arg for the commit. S6 behaviour is tuned by `ENV` at `Dockerfile:43-50`. `S6_KILL_GRACETIME` and `S6_SERVICES_GRACETIME` keep their s6-overlay defaults (3000 ms each); [what `docker stop` does](backup-run.md#what-docker-stop-does) explains how a running backup is waited for anyway.
 

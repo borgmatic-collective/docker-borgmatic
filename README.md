@@ -177,6 +177,9 @@ Borgmatic will ping on start, success, and failure automatically.
 | `DOCKERCLI` | Boolean: install Docker CLI and Compose at startup | — |
 | `EXTRA_PKGS` | Space-separated Alpine packages to install at startup | — |
 | `DEBUG_SECRETS` | Boolean: log whether the passphrase variables are set, and their length (never the values) | — |
+| `HEALTHCHECK_MAX_AGE` | e.g. `25h`: the health check also fails if no backup succeeded within this time | — |
+| `BORGMATIC_LOCK` | Boolean: skip a scheduled run while the previous one is still running (exit 75) | — |
+| `CRON_JITTER`, `NICE`, `IONICE` | Random start delay in seconds; `nice` value; `idle` or `best-effort:N` | — |
 | `S6_CMD_WAIT_FOR_SERVICES` | Baked in as `1`: s6 starts the cron service before the container is "up". Leave it set | `1` |
 | `STRICT_INIT` | Boolean: a failed package install, invalid `CRON`, missing secret file or failing init script stops the container with exit code 1 | — |
 
@@ -654,34 +657,3 @@ encryption_passphrase: "{credential keepassxc /etc/borgmatic/passwords.kdbx MyBo
 ```
 
 See [`data/borgscripts/KEEPASSXC-CLI.md`](data/borgscripts/KEEPASSXC-CLI.md) for full setup instructions, security notes, and database hook examples.
-
----
-
-## Native database backup (borgmatic)
-
-For PostgreSQL, MariaDB/MySQL, MongoDB, and SQLite, borgmatic has built-in support that dumps the database and includes the dump in the archive — no separate script needed. Example for PostgreSQL:
-
-```yaml
-postgresql_databases:
-    - name: mydb
-      hostname: db
-      username: postgres
-      password: ${POSTGRES_PASSWORD}
-      format: custom
-```
-
-See the [borgmatic database documentation](https://torsion.org/borgmatic/how-to/backup-your-databases/) for the full list of supported databases and options.
-
----
-
-## Backing up Docker configuration
-
-Mount your compose files read-only into the container as a backup source:
-
-```yaml
-volumes:
-  - /opt/docker/mystack/docker-compose.yml:/mnt/source/docker/docker-compose.yml:ro
-  - /opt/docker/mystack/.env:/mnt/source/docker/.env:ro
-```
-
-Then include `/mnt/source/docker` in your `source_directories`. This ensures your Docker stack definition is included in every backup alongside your data.
