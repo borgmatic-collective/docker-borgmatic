@@ -12,6 +12,7 @@ on:
       - .dockerignore
       - .trivyignore
       - .github/workflows/CI.yml
+      - README.md
   pull_request:
     paths:
       - Dockerfile
@@ -23,6 +24,7 @@ on:
       - .dockerignore
       - .trivyignore
       - .github/workflows/CI.yml
+      - README.md
   workflow_dispatch:
 
 permissions:
@@ -114,6 +116,15 @@ jobs:
         with:
           dockerfile: Dockerfile
           config: .hadolint.yaml
+
+      - name: Check README fits Docker Hub's description limit
+        run: |
+          size=$(wc -c < README.md)
+          echo "README.md is ${size} bytes (limit 25000)"
+          if [ "$size" -gt 25000 ]; then
+            echo "::error file=README.md::README.md is ${size} bytes; Docker Hub rejects descriptions over 25000 bytes"
+            exit 1
+          fi
 
       - name: Check S6 overlay version is latest
         env:
