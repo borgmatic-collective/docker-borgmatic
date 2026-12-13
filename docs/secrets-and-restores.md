@@ -15,7 +15,7 @@ The image has two ways to read a secret from a file. Both are handled by the `in
 | Overwrites an existing variable | Yes | Yes, and logs a note |
 | Missing or empty file | Warning, skipped | Error logged, variable left as it was |
 
-History: before 2026-12-12 `BORG_*_FILE` was expanded by `svc-cron` and reached only `crond`; a later change published it to `with-contenv`, but a one-shot `docker run IMAGE borgmatic ...` could still start before it ran. Both forms now run in `init-envfile`, and `S6_CMD_WAIT_FOR_SERVICES=1` (`Dockerfile:47`) makes s6 start the command only after the init services are up, so that gap is closed.
+History: before 2026-12-12 `BORG_*_FILE` was expanded by `svc-cron/run` and reached only `crond`. Both forms are now expanded in `init-envfile`, and `S6_CMD_WAIT_FOR_SERVICES=1` (`Dockerfile:47`) makes s6 start a one-shot command only after the init services are up (see `CHANGELOG.md`, 2026-12-12).
 
 `DEBUG_SECRETS=true` logs, for each of `BORG_PASSPHRASE`, `BORG_PASSPHRASE_FILE`, `YOUR_PASSPHRASE` and `YOUR_PASSPHRASE_FILE`, whether it is set and how many characters it has, before and after expansion. It never logs the value.
 
@@ -23,7 +23,7 @@ Upstream borgmatic has its own credential mechanisms (container secrets, systemd
 
 ## Restore paths
 
-Restores run in the separate `borgmaticrestore` service from [`docker-compose.restore.yml`](../docker-compose.restore.yml), not in the scheduled container. A table fits better than a diagram here: the three paths differ by privilege and command, not by sequence.
+Restores run in the separate `borgmaticrestore` service from [`docker-compose.restore.yml`](../docker-compose.restore.yml), not in the scheduled container. A table fits better than a diagram here: the paths differ by privilege and command, not by sequence.
 
 | Need | Command | Service needs | Evidence |
 | --- | --- | --- | --- |
