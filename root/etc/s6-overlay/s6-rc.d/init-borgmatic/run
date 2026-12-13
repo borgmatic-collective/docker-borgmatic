@@ -1,0 +1,67 @@
+#!/command/with-contenv bash
+
+# Startup checks and repository creation, after packages and custom scripts.
+#   VALIDATE_CONFIG   on by default; false skips `borgmatic config validate`
+#   INIT_REPO=true    run `borgmatic repo-create --encryption $ENCRYPTION`
+#   ENCRYPTION        encryption mode for INIT_REPO, default repokey-blake2
+
+. /usr/local/lib/docker-borgmatic/common.sh
+
+prefix="[init-borgmatic]"
+
+# log_lines TEXT: log each line of TEXT with the prefix.
+log_lines() {
+  local line
+  while IFS= read -r line; do echo "$prefix $line"; done <<< "$1"
+}
+
+# Same search places as borgmatic itself uses by default.
+configs=$(find /etc/borgmatic /etc/borgmatic.d /root/.config/borgmatic -maxdepth 1 -type f \( -name '*.yaml' -o -name '*.yml' \) 2> /dev/null)
+
+if [ -z "$configs" ]; then
+  echo "$prefix No borgmatic config found in /etc/borgmatic.d, skipping checks."
+  is_true "${INIT_REPO}" && init_error "$prefix" "INIT_REPO is set but there is no borgmatic config."
+  exit 0
+fi
+
+valid=1
+case "${VALIDATE_CONFIG,,}" in
+  false | 0 | no | off) echo "$prefix VALIDATE_CONFIG is off, skipping config validation." ;;
+  *)
+    if out=$(borgmatic config validate 2>&1); then
+      echo "$prefix borgmatic config validate: OK"
+    else
+      valid=0
+      log_lines "$out"
+      init_error "$prefix" "borgmatic config validate failed; see the messages above."
+    fi
+    ;;
+esac
+
+# Container hostnames are random 12-hex IDs unless `hostname:` is set, and the
+# default archive name contains the hostname.
+if [[ "$(hostname)" =~ ^[0-9a-f]{12}$ ]]; then
+  # shellcheck disable=SC2086
+  if grep -qE '\{hostname\}' $configs 2> /dev/null ||
+    ! grep -qE '^[[:space:]]*(archive_name_format|archive_hostname):' $configs 2> /dev/null; then
+    echo "$prefix WARNING: the hostname '$(hostname)' looks like a random container ID, and the archive name will contain it (borgmatic's default archive_name_format uses {hostname}). Set 'hostname:' on the container, or archive_name_format or archive_hostname in the config, or archives will not match after the container is recreated."
+  fi
+fi
+
+if is_true "${INIT_REPO}"; then
+  if [ "$valid" -eq 0 ]; then
+    echo "$prefix Skipping INIT_REPO because the config is invalid."
+  else
+    enc="${ENCRYPTION:-repokey-blake2}"
+    echo "$prefix INIT_REPO: borgmatic repo-create --encryption $enc (does nothing if the repository exists)"
+    if out=$(borgmatic repo-create --encryption "$enc" 2>&1); then
+      log_lines "$out"
+      echo "$prefix INIT_REPO: done. If a new repository was created, export its key and keep it safe: https://torsion.org/borgmatic/how-to/set-up-backups/"
+    else
+      log_lines "$out"
+      init_error "$prefix" "borgmatic repo-create failed."
+    fi
+  fi
+fi
+
+exit 0

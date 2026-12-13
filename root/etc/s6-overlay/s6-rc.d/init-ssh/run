@@ -1,0 +1,76 @@
+#!/command/with-contenv bash
+
+# Optional SSH helpers for remote repositories. Everything here is opt-in.
+#   GENERATE_SSH_KEY=true      create /root/.ssh/id_ed25519 if missing, print the public key
+#   SSH_KNOWN_HOSTS="..."      host key lines (as in known_hosts) to add, one per line
+#   SSH_KEYSCAN_HOSTS="a b:22" fetch host keys with ssh-keyscan (trusts the network on first use)
+
+. /usr/local/lib/docker-borgmatic/common.sh
+
+prefix="[init-ssh]"
+ssh_dir=/root/.ssh
+known_hosts="$ssh_dir/known_hosts"
+
+if ! is_true "${GENERATE_SSH_KEY}" && [ -z "${SSH_KNOWN_HOSTS//[[:space:]]/}" ] && [ -z "${SSH_KEYSCAN_HOSTS//[[:space:]]/}" ]; then
+  exit 0
+fi
+
+mkdir -p "$ssh_dir" 2> /dev/null && chmod 700 "$ssh_dir" 2> /dev/null
+if [ ! -w "$ssh_dir" ]; then
+  init_error "$prefix" "$ssh_dir is not writable (mounted read-only?); cannot apply the SSH options."
+  exit 0
+fi
+
+if is_true "${GENERATE_SSH_KEY}"; then
+  key="$ssh_dir/id_ed25519"
+  if [ ! -f "$key" ]; then
+    if ssh-keygen -q -t ed25519 -N "" -C "docker-borgmatic" -f "$key"; then
+      echo "$prefix Generated $key"
+    else
+      init_error "$prefix" "ssh-keygen failed"
+    fi
+  else
+    echo "$prefix $key already exists, keeping it"
+  fi
+  if [ -f "$key.pub" ]; then
+    echo "$prefix Public key (add it to authorized_keys on the repository host):"
+    cat "$key.pub"
+  fi
+fi
+
+touch "$known_hosts" && chmod 600 "$known_hosts"
+
+if [ -n "${SSH_KNOWN_HOSTS//[[:space:]]/}" ]; then
+  added=0
+  while IFS= read -r line; do
+    [[ -z "${line//[[:space:]]/}" ]] && continue
+    if ! grep -qxF -- "$line" "$known_hosts"; then
+      printf '%s\n' "$line" >> "$known_hosts"
+      added=$((added + 1))
+    fi
+  done <<< "$SSH_KNOWN_HOSTS"
+  echo "$prefix SSH_KNOWN_HOSTS: added $added line(s) to $known_hosts"
+fi
+
+if [ -n "${SSH_KEYSCAN_HOSTS//[[:space:]]/}" ]; then
+  echo "$prefix SSH_KEYSCAN_HOSTS: host keys are fetched over the network and trusted on first use; use SSH_KNOWN_HOSTS to pin them."
+  read -ra hosts <<< "$SSH_KEYSCAN_HOSTS"
+  for entry in "${hosts[@]}"; do
+    host="${entry%:*}"
+    port=22
+    [[ "$entry" == *:* ]] && port="${entry##*:}"
+    if [ "$port" = 22 ]; then lookup="$host"; else lookup="[$host]:$port"; fi
+    if ssh-keygen -F "$lookup" -f "$known_hosts" > /dev/null 2>&1; then
+      echo "$prefix $lookup already in known_hosts, skipping"
+      continue
+    fi
+    if keys=$(ssh-keyscan -T 10 -p "$port" "$host" 2> /dev/null) && [ -n "$keys" ]; then
+      printf '%s\n' "$keys" >> "$known_hosts"
+      echo "$prefix Added host keys for $lookup"
+    else
+      init_error "$prefix" "ssh-keyscan found no host keys for $entry"
+    fi
+  done
+fi
+
+exit 0

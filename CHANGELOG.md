@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/).
 - Image `HEALTHCHECK`: healthy while `crond` runs. Optional `HEALTHCHECK_MAX_AGE` (for example `25h`) also requires a successful `borgmatic-start` run within that time; the time is stored in `/root/.local/state/borgmatic/last-success`.
 - `BORGMATIC_LOCK=true`: a `borgmatic-start` run exits 75 instead of overlapping a still-running one.
 - `CRON_JITTER` (random delay in seconds), `NICE` and `IONICE` for borgmatic runs started by `borgmatic-start`.
+- `INIT_REPO=true` (with `ENCRYPTION`, default `repokey-blake2`): `borgmatic repo-create` at startup. `BACKUP_ON_START=true`: one backup when the container starts.
+- `borgmatic config validate` runs at startup and logs errors (on by default, log only; `VALIDATE_CONFIG=false` skips it). A warning appears when the hostname looks like a random container ID and the archive name will contain it.
+- `GENERATE_SSH_KEY`, `SSH_KNOWN_HOSTS`, `SSH_KEYSCAN_HOSTS` (SSH helpers) and `EXTRA_PIP`.
+- New init services `init-ssh` and `init-borgmatic`.
 - CI: a test of the real `docker stop` path with a backup running.
 
 ### Changed

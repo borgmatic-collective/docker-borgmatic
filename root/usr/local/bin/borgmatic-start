@@ -29,7 +29,7 @@ fi
 # CRON_JITTER=N: sleep a random 0..N seconds first, so many containers do not
 # hit the repository host together. Only without a terminal, so an interactive
 # `docker exec -it` is never delayed.
-if [[ "${CRON_JITTER}" =~ ^[0-9]+$ ]] && [ "${CRON_JITTER}" -gt 0 ] && [ ! -t 0 ]; then
+if [[ "${CRON_JITTER}" =~ ^[0-9]+$ ]] && [ "${CRON_JITTER}" -gt 0 ] && [ ! -t 0 ] && [ -z "${BORGMATIC_NO_JITTER}" ]; then
   delay=$(((RANDOM * 32768 + RANDOM) % (CRON_JITTER + 1)))
   echo "$prefix CRON_JITTER: waiting ${delay}s before starting."
   sleep "$delay" &

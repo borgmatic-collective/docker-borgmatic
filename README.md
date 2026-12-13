@@ -177,9 +177,8 @@ Borgmatic will ping on start, success, and failure automatically.
 | `DOCKERCLI` | Boolean: install Docker CLI and Compose at startup | — |
 | `EXTRA_PKGS` | Space-separated Alpine packages to install at startup | — |
 | `DEBUG_SECRETS` | Boolean: log whether the passphrase variables are set, and their length (never the values) | — |
-| `HEALTHCHECK_MAX_AGE` | e.g. `25h`: the health check also fails if no backup succeeded within this time | — |
-| `BORGMATIC_LOCK` | Boolean: skip a scheduled run while the previous one is still running (exit 75) | — |
-| `CRON_JITTER`, `NICE`, `IONICE` | Random start delay in seconds; `nice` value; `idle` or `best-effort:N` | — |
+| `HEALTHCHECK_MAX_AGE`, `BORGMATIC_LOCK`, `CRON_JITTER`, `NICE`, `IONICE` | Fail the health check if no backup succeeded in e.g. `25h`; skip a run while the last is still going (exit 75); random start delay; CPU and I/O priority | — |
+| `INIT_REPO`, `ENCRYPTION`, `BACKUP_ON_START`, `VALIDATE_CONFIG`, `GENERATE_SSH_KEY`, `SSH_KNOWN_HOSTS`, `SSH_KEYSCAN_HOSTS`, `EXTRA_PIP` | Create the repository, backup at start, validate config, SSH key and host keys, pip packages; see [docs/options.md](docs/options.md) | — |
 | `S6_CMD_WAIT_FOR_SERVICES` | Baked in as `1`: s6 starts the cron service before the container is "up". Leave it set | `1` |
 | `STRICT_INIT` | Boolean: a failed package install, invalid `CRON`, missing secret file or failing init script stops the container with exit code 1 | — |
 
@@ -416,9 +415,9 @@ docker compose -f docker-compose.yml -f docker-compose.restore.yml run --rm borg
   borgmatic extract --archive latest --path mnt/source/path/to/file --destination /mnt/restore
 ```
 
-Archive names include the hostname by default (`{hostname}-{now}`), so `--archive latest` only finds archives created under the same hostname. The restore service sets `hostname: borgmatic` to match the main service. If you changed `hostname` in your main compose file, change it here too, or make borgmatic independent of it by setting `archive_hostname: borgmatic` (Borg 1.4.5+) in your borgmatic config, or by using an explicit `archive_name_format` as in the example configs.
+Archive names include the hostname by default (`{hostname}-{now}`), so `--archive latest` only finds archives made under the same hostname. The restore service sets `hostname: borgmatic` to match the main service; if you changed it there, change it here too, or set `archive_hostname: borgmatic` (Borg 1.4.5+) or an explicit `archive_name_format` in your borgmatic config.
 
-Drop `--path` to extract the whole archive, or repeat it for several paths. Omit `--destination` and files are extracted into the container's working directory instead of `BORG_RESTORE`, so always set it. `--archive` takes `latest`, an archive name, or a hash; list archives with `borgmatic repo-list`.
+Drop `--path` to extract the whole archive, or repeat it for several paths. Always set `--destination`, or files land in the container's working directory instead of `BORG_RESTORE`. `--archive` takes `latest`, a name or a hash (`borgmatic repo-list`).
 
 `extract` restores files only. Database dumps are restored with [`borgmatic restore`](https://torsion.org/borgmatic/reference/command-line/actions/restore/), see [Native database backup](#native-database-backup-borgmatic).
 
@@ -455,8 +454,6 @@ borgmatic umount --mount-point /tmp/restore
 exit
 ```
 
-Plain Borg works too: `borg mount /mnt/borg-repository::archive-name /tmp/restore` and `borg umount /tmp/restore`.
-
 The required capabilities (`SYS_ADMIN`, `/dev/fuse`, AppArmor/SELinux options) are pre-configured in `docker-compose.restore.yml`; mounting from the regular `borgmatic` service fails with a "load Fuse module" error.
 
 ### Stale lock
@@ -473,8 +470,8 @@ borg break-lock /mnt/borg-repository
 
 Pass `borgmatic` and its subcommand as the container command. S6 starts, runs
 all init scripts, executes borgmatic, then shuts down. The
-`crond stopped by S6 shutdown (signal 15)` message at the end is expected and
-harmless — it is S6 cleanly stopping crond when borgmatic exits. The container's
+`crond stopped by S6 shutdown (signal 15)` message at the end is expected:
+S6 stops crond when borgmatic exits. The container's
 exit code is the command's own exit code, so `docker run` and
 `docker compose run` can be used in scripts.
 
@@ -568,12 +565,11 @@ volumes:
 
 ### docker-stop.sh — pause containers before backup
 
-Stops any container carrying a `backup` label before borgmatic runs. Using a label rather than hardcoded names means you only need to update your other compose files, not this script, when services change.
-
+Stops any container carrying a `backup` label before borgmatic runs, so you update your other compose files, not this script, when services change.
 
 ### docker-start.sh — resume containers after backup
 
-Starts a compose stack after borgmatic finishes. Uses `docker compose start` rather than `up -d` to restart only containers that were previously running — it will not recreate services, pull new images, or start anything that was already stopped before the backup began.
+Starts a compose stack after borgmatic finishes. Uses `docker compose start` rather than `up -d`: it restarts only stopped containers and does not recreate services or pull images.
 
 Wire both scripts together in your borgmatic config. Using `states: [finish, fail]` on the start command ensures containers are never left stopped, even when a backup errors:
 
@@ -590,8 +586,7 @@ commands:
 
 ### redis-backup.sh — snapshot Redis before backup
 
-Redis supports live backups via `BGSAVE` — the container does not need to stop. This script triggers a background save and waits for it to complete. When borgmatic runs immediately after, it backs up the resulting `dump.rdb` as a regular file.
-
+Redis supports live backups via `BGSAVE`. This script triggers a background save and waits for it, then borgmatic backs up the resulting `dump.rdb` as a regular file.
 
 > **Note:** If Redis is configured with `appendonly yes`, the AOF file is what matters, not dump.rdb. In that case, stop the container before backup and start it again after — the `docker-stop.sh` / `docker-start.sh` pair handles this if the Redis container carries the `backup` label.
 

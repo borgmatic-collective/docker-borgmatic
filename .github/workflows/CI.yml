@@ -771,6 +771,62 @@ jobs:
           [ "$code" = "0" ] || { echo "Expected exit code 0, got $code"; exit 1; }
 
       # ---------------------------------------------------------------
+      # Startup helpers: INIT_REPO, BACKUP_ON_START, config validation, SSH, EXTRA_PIP
+      # ---------------------------------------------------------------
+
+      - name: INIT_REPO, BACKUP_ON_START and the hostname warning
+        run: |
+          mkdir -p /tmp/su/cfg /tmp/su/repo /tmp/su/src
+          echo data > /tmp/su/src/file
+          cat > /tmp/su/cfg/config.yaml <<'CFG'
+          source_directories: [/mnt/source]
+          repositories:
+            - path: /mnt/repo
+              label: r
+          CFG
+          vols="-v /tmp/su/cfg:/etc/borgmatic.d -v /tmp/su/repo:/mnt/repo -v /tmp/su/src:/mnt/source:ro"
+          # First start creates the repository and runs one backup
+          docker run -d --name test-startup $vols -e BORG_PASSPHRASE=ci-start-test -e INIT_REPO=true -e BACKUP_ON_START=true \
+            -e CRON="0 3 * * *" ${{ env.IMAGE }}
+          timeout 90 bash -c 'until docker logs test-startup 2>&1 | grep -q "Archive name:"; do sleep 1; done'
+          logs=$(docker logs test-startup 2>&1)
+          echo "$logs" | grep -q "INIT_REPO: done" || { echo "INIT_REPO did not finish"; exit 1; }
+          echo "$logs" | grep -q "borgmatic config validate: OK" || { echo "Validation line missing"; exit 1; }
+          echo "$logs" | grep -q "looks like a random container ID" || { echo "Hostname warning missing"; exit 1; }
+          docker rm -f test-startup
+          # Second start with an existing repository must not fail
+          docker run -d --name test-startup2 $vols -e BORG_PASSPHRASE=ci-start-test -e INIT_REPO=true -e STRICT_INIT=true \
+            -e CRON=false ${{ env.IMAGE }}
+          timeout 60 bash -c 'until docker logs test-startup2 2>&1 | grep -q "crond (busybox"; do sleep 1; done'
+          docker logs test-startup2 2>&1 | grep -q "INIT_REPO: done" || { echo "Second INIT_REPO failed"; exit 1; }
+
+      - name: Invalid borgmatic config is reported at startup
+        run: |
+          mkdir -p /tmp/su-bad
+          printf 'bogus_option: 1\n' > /tmp/su-bad/config.yaml
+          docker run -d --name test-badcfg -v /tmp/su-bad:/etc/borgmatic.d -e CRON=false ${{ env.IMAGE }}
+          timeout 60 bash -c 'until docker logs test-badcfg 2>&1 | grep -q "crond (busybox"; do sleep 1; done'
+          docker logs test-badcfg 2>&1 | grep -q "borgmatic config validate failed" || { echo "Validation error not reported"; exit 1; }
+          docker run -d --name test-badcfg-off -v /tmp/su-bad:/etc/borgmatic.d -e CRON=false -e VALIDATE_CONFIG=false ${{ env.IMAGE }}
+          timeout 60 bash -c 'until docker logs test-badcfg-off 2>&1 | grep -q "crond (busybox"; do sleep 1; done'
+          docker logs test-badcfg-off 2>&1 | grep -q "VALIDATE_CONFIG is off" || { echo "Opt-out not honoured"; exit 1; }
+
+      - name: SSH helpers and EXTRA_PIP
+        run: |
+          mkdir -p /tmp/su-ssh
+          docker run -d --name test-ssh -v /tmp/su-ssh:/root/.ssh -e CRON=false \
+            -e GENERATE_SSH_KEY=true \
+            -e SSH_KNOWN_HOSTS="example.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" \
+            -e EXTRA_PIP="six" ${{ env.IMAGE }}
+          timeout 120 bash -c 'until docker logs test-ssh 2>&1 | grep -q "crond (busybox"; do sleep 1; done'
+          logs=$(docker logs test-ssh 2>&1)
+          echo "$logs" | grep -q "Public key (add it to authorized_keys" || { echo "Public key not printed"; exit 1; }
+          echo "$logs" | grep -q "ssh-ed25519 AAAA" || { echo "Public key line missing"; exit 1; }
+          sudo test -f /tmp/su-ssh/id_ed25519 || { echo "Key not generated"; exit 1; }
+          sudo grep -q "^example.org ssh-ed25519" /tmp/su-ssh/known_hosts || { echo "known_hosts line missing"; exit 1; }
+          docker exec test-ssh python3 -c "import six"
+
+      # ---------------------------------------------------------------
       # FILE__VARNAME secret injection (init-envfile S6 service)
       # ---------------------------------------------------------------
 
@@ -811,7 +867,7 @@ jobs:
         run: |
           docker rm -f \
             test-versions test-pkgs-fail test-strict test-cron-bad test-cron-bad-strict test-cron-empty \
-            test-health test-lock test-stop \
+            test-health test-lock test-stop test-startup test-startup2 test-badcfg test-badcfg-off test-ssh \
             test-cron \
             test-cron-default \
             test-cron-false \

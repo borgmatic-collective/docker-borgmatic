@@ -124,4 +124,15 @@ fi
 
 echo -e "Cron job set as: \n$crontab\n"
 
+# BACKUP_ON_START: one backup now, started from a subshell so it is not a child
+# of crond (the finish script waits for it on docker stop, like a cron run).
+if is_true "${BACKUP_ON_START}"; then
+    if [[ "${CRON,,}" = "false" ]]; then
+        echo "$prefix BACKUP_ON_START is ignored while CRON=false."
+    else
+        echo "$prefix BACKUP_ON_START: starting a backup now."
+        ( BORGMATIC_NO_JITTER=1 sh -c "${CRON_COMMAND:-borgmatic-start --stats -v 0 2>&1}" & )
+    fi
+fi
+
 exec /usr/sbin/crond -f -L /dev/stdout
