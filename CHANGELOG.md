@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
 ### Fixed (image)
 
-- README trimmed under Docker Hub's 25,000-byte description limit (the image PR's README changes took it to 25,432 bytes). CI now fails if `README.md` exceeds 25,000 bytes, and runs for README changes.
+- README trimmed under Docker Hub's 25,000-byte description limit (the image PR's README changes took it to 25,432 bytes).
 - `docker stop` killed a running backup about 3 s after SIGTERM whatever `stop_grace_period` was (S6's default `S6_KILL_GRACETIME` is 3000 ms and crond's children are not supervised by S6). `svc-cron/finish` now sends SIGTERM to `borgmatic-start` and waits until it has exited; `svc-cron/timeout-down` and the new `timeout-finish` are 0 (no S6 limit), so Docker's `stop_grace_period` is the only deadline.
 - `borgmatic-start`: waits for borgmatic again after forwarding a signal (it used to exit immediately) and returns borgmatic's own exit status.
 - `*_FILE` secrets (`BORG_*_FILE`, `YOUR_*_FILE`) are now expanded by `init-envfile`, together with `FILE__*`, instead of by `svc-cron/run`. Init scripts, `docker exec ... /command/with-contenv ...` and one-shot `docker run IMAGE borgmatic ...` commands all see them. `S6_CMD_WAIT_FOR_SERVICES=1` is set so that `S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0` takes effect and a command waits for init to finish.
