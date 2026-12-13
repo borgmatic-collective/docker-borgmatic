@@ -94,7 +94,7 @@ docker exec borgmatic borgmatic config generate -d /etc/borgmatic.d/config.yaml
 
 ### Example files
 
-The image ships example configs in `/etc/borgmatic.d/` that you can use as a starting point. When you mount your own config directory, place your config there:
+The repository's [`data/borgmatic.d/`](data/borgmatic.d) directory holds example configs and hook templates to use as a starting point. They are **not** part of the image: copy what you need into the directory you mount at `/etc/borgmatic.d/`.
 
 | File | Purpose |
 | --- | --- |
@@ -176,9 +176,12 @@ Borgmatic will ping on start, success, and failure automatically.
 | `EXTRA_CRON` | Additional cron lines appended verbatim | — |
 | `DOCKERCLI` | Set to `true` to install Docker CLI and Compose at startup | — |
 | `EXTRA_PKGS` | Space-separated Alpine packages to install at startup | — |
-| `DEBUG_SECRETS` | Set to `true` or `1` to log secret variable values before/after expansion | — |
+| `DEBUG_SECRETS` | Set to `true` or `1` to log whether the passphrase variables are set, and their length, before/after expansion (values are never logged) | — |
+| `S6_CMD_WAIT_FOR_SERVICES` | Baked in as `1`: s6 starts the cron service before the container is "up". Leave it set | `1` |
 
 Any Borg or borgmatic environment variable is passed through automatically — see the [borgmatic](https://torsion.org/borgmatic/) and [Borg](https://borgbackup.readthedocs.io/) documentation for the full list.
+
+Build notes: the image has `org.opencontainers.image.*` labels; the `REVISION` build arg fills `revision` (default `unknown`; the publish workflows don't set it). s6-overlay tarballs use `ADD --checksum`: after bumping the s6 version, run `scripts/update-s6-checksums.sh` (CI runs `scripts/check-s6-checksums.sh`).
 
 ---
 
@@ -235,6 +238,10 @@ services:
     stop_grace_period: 10m   # adjust to suit your backup size and speed
 ```
 
+On `docker stop` the container holds shutdown until a running backup has exited, so `stop_grace_period` is the real deadline: the backup is only killed (SIGKILL from Docker) if it is still running when that period ends. With no backup running, `docker stop` returns in about 3 s. You do not need to change `S6_KILL_GRACETIME`: it only covers processes left over after the backup has exited.
+
+Older images (before 2026-12-12) were killed about 3 s after `docker stop` whatever `stop_grace_period` was set to.
+
 The container will print a warning at startup if it detects `borgmatic` being called directly (instead of `borgmatic-start`) in the active crontab.
 
 ---
@@ -252,14 +259,16 @@ secrets:
 
 If both `BORG_PASSPHRASE` and `BORG_PASSPHRASE_FILE` are set, the file value takes precedence.
 
+The expansion runs before anything else starts, and the values are written to the S6 container environment. Init scripts, scheduled backups, `docker exec` sessions that go through `with-contenv`, and one-shot `docker run IMAGE borgmatic ...` commands all see them. `FILE__NAME=/path` is the generic form of the same thing: it sets `NAME` for any variable name, not only `BORG_*` and `YOUR_*`.
+
+Borgmatic can also read secrets itself, with `{credential file /path}` or `{credential container name}` in its config. See [Provide your passwords](https://torsion.org/borgmatic/how-to/provide-your-passwords/).
+
 ### Manual commands with secrets
 
-When running borgmatic manually via `docker exec`, secrets are already available in the S6 container environment:
+When running borgmatic manually via `docker exec`, go through `with-contenv` so the container environment (including secrets set via `*_FILE` or `FILE__*`) is loaded:
 
 ```console
-docker exec borgmatic sh -c \
-  'export BORG_PASSPHRASE=$(cat /run/s6/container_environment/BORG_PASSPHRASE) \
-   && borgmatic list'
+docker exec borgmatic /command/with-contenv borgmatic list
 ```
 
 ---
@@ -307,7 +316,7 @@ commands:
             "mailtos://smtp.example.com:587?user=you@example.com&pass=secret&to=you@example.com"
 ```
 
-Or use borgmatic's native Apprise config (borgmatic 1.8.4+):
+Or use borgmatic's native Apprise config:
 
 ```yaml
 apprise:
@@ -326,7 +335,7 @@ apprise:
     title: Backup failed
 ```
 
-Borgmatic's logs are automatically appended to notification bodies from borgmatic 1.8.9+.
+Borgmatic's logs are automatically appended to notification bodies.
 
 ---
 
@@ -351,7 +360,7 @@ services:
       - backup
 ```
 
-The image ships ready-to-use `docker-stop.sh` and `docker-start.sh` scripts in `data/borgscripts/` — see [Example borgscripts](#example-borgscripts) for setup details. For quick inline use:
+The repository ships ready-to-use `docker-stop.sh` and `docker-start.sh` scripts in [`data/borgscripts/`](data/borgscripts) — see [Example borgscripts](#example-borgscripts) for setup details. For quick inline use:
 
 ```yaml
 commands:
@@ -546,9 +555,9 @@ commands:
         - /borgscripts/docker-start.sh
 ```
 
-Make sure the scripts are executable (`chmod +x`). The container ships ready-to-use example scripts in `data/borgscripts/` — copy them into your own `borgscripts/` directory and edit the configuration variables at the top of each file.
+Make sure the scripts are executable (`chmod +x`). The repository ships ready-to-use example scripts in [`data/borgscripts/`](data/borgscripts) (they are not inside the image) — copy them into your own `borgscripts/` directory and edit the configuration variables at the top of each file.
 
-The container also ships minimal hook templates in `/etc/borgmatic.d/` (`before-backup.example`, `after-backup.example`, `failed-backup.example`).
+The repository also has minimal hook templates in [`data/borgmatic.d/`](data/borgmatic.d) (`before-backup.example`, `after-backup.example`, `failed-backup.example`); copy them next to your config.
 
 ---
 
@@ -727,7 +736,7 @@ See the [borgmatic database documentation](https://torsion.org/borgmatic/how-to/
 
 ---
 
-### Backing up Docker configuration
+## Backing up Docker configuration
 
 Mount your compose files read-only into the container as a backup source:
 

@@ -1,0 +1,12 @@
+# Findings Trivy reports that this repo cannot fix. Each has an expiry so it is
+# looked at again; remove the line as soon as the cause is gone.
+
+# msgpack: fixed in 1.2.3, but borgbackup 1.4.5 requires msgpack<=1.2.1 and
+# there is no borgbackup release yet that allows a newer one. Revisit when
+# borgbackup is bumped.
+CVE-2026-114613 exp:2027-03-01
+
+# setuptools 70.3.0: not installed. Trivy reads it from pip's own vendored
+# bill of materials (site-packages/pip/_vendor/bom.cdx.json). Goes away when
+# pip stops vendoring that version.
+CVE-2025-47273 exp:2027-03-01

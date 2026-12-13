@@ -1,10 +1,38 @@
 #!/command/with-contenv bash
 
+# Secrets from files, resolved before anything else starts so init scripts,
+# crond, `docker exec ... with-contenv` and one-shot commands all see them.
+#
+#   FILE__NAME=/path      -> NAME is set to the file's content
+#   BORG_NAME_FILE=/path  -> BORG_NAME is set to the file's content
+#                            (also YOUR_NAME_FILE, for the YOUR_* variables)
+#
+# Values are written to /run/s6/container_environment, which is what
+# `with-contenv` reads.
+
+env_dir=/run/s6/container_environment
+
+# DEBUG_SECRETS logs only whether each variable is set and how long it is.
+# Never log the values: the container log outlives the container.
+debug_secrets() {
+  local name value
+  for name in BORG_PASSPHRASE BORG_PASSPHRASE_FILE YOUR_PASSPHRASE YOUR_PASSPHRASE_FILE; do
+    if [ -n "${!name}" ]; then
+      value="${!name}"
+      echo "[init-envfile] ${1}: ${name} is set (${#value} chars)"
+    else
+      echo "[init-envfile] ${1}: ${name} is not set"
+    fi
+  done
+}
+
+[[ "${DEBUG_SECRETS}" = "true" || "${DEBUG_SECRETS}" = "1" ]] && debug_secrets "Before"
+
+# FILE__NAME=/path
 mapfile -t file_vars < <(compgen -e | grep '^FILE__')
 
 if [ ${#file_vars[@]} -eq 0 ]; then
   echo "[init-envfile] No FILE__ variables found, skipping..."
-  exit 0
 fi
 
 for var_name in "${file_vars[@]}"; do
@@ -12,11 +40,40 @@ for var_name in "${file_vars[@]}"; do
   target_var="${var_name#FILE__}"
 
   if [ -f "$var_value" ]; then
-    printf '%s' "$(cat "$var_value")" > /run/s6/container_environment/"$target_var"
+    printf '%s' "$(cat "$var_value")" > "$env_dir/$target_var"
     echo "[init-envfile] Set $target_var from $var_value"
-    rm -f /run/s6/container_environment/"$var_name"
+    rm -f "$env_dir/$var_name"
     echo "[init-envfile] Unset $var_name"
   else
     echo "[init-envfile] Warning: $var_name points to $var_value which does not exist, skipping"
   fi
 done
+
+# BORG_NAME_FILE=/path and YOUR_NAME_FILE=/path
+# compgen -e lists only variable names, avoiding issues with multi-line values.
+while IFS= read -r var_name; do
+  [[ "$var_name" =~ _FILE$ ]] || continue
+
+  var_value="${!var_name}"
+  original_var_name="${var_name%_FILE}"
+  original_var_value="${!original_var_name}"
+
+  if [ -n "$var_value" ] && [ -s "$var_value" ]; then
+    [ -n "$original_var_value" ] && echo "[init-envfile] Note: $original_var_name was already set but is being overwritten by $var_name"
+    printf '%s' "$(cat "$var_value")" > "$env_dir/$original_var_name"
+    rm -f "$env_dir/$var_name"
+    echo "[init-envfile] Set $original_var_name from the content of $var_value"
+    echo "[init-envfile] Unset $var_name"
+  else
+    echo "[init-envfile] Error: file $var_value (from $var_name) does not exist or is empty."
+  fi
+done < <(compgen -e | grep -E '^(BORG|YOUR)')
+
+if [[ "${DEBUG_SECRETS}" = "true" || "${DEBUG_SECRETS}" = "1" ]]; then
+  # Re-read the container environment: the exports above only affect files.
+  for f in BORG_PASSPHRASE YOUR_PASSPHRASE; do
+    [ -f "$env_dir/$f" ] && export "$f=$(cat "$env_dir/$f")"
+  done
+  unset BORG_PASSPHRASE_FILE YOUR_PASSPHRASE_FILE
+  debug_secrets "After"
+fi
