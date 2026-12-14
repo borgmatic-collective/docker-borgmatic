@@ -4,18 +4,34 @@
 
 prefix="[custom-init]"
 
-# apk_install LABEL PKG...: up to three attempts, because the Alpine mirror is
+# retry LABEL COMMAND...: up to three attempts, because package mirrors are
 # reached over the network at every container start.
-apk_install() {
+retry() {
   local label="$1" attempt
   shift
   for attempt in 1 2 3; do
-    apk add --no-cache -U --quiet "$@" && return 0
-    echo "$prefix apk add for $label failed (attempt $attempt of 3)"
+    "$@" && return 0
+    echo "$prefix $label failed (attempt $attempt of 3)"
     [ "$attempt" -lt 3 ] && sleep 3
   done
-  init_error "$prefix" "could not install $label; check network access to the Alpine mirror and the package names."
+  init_error "$prefix" "could not install $label; check network access and the package names."
   return 1
+}
+
+apk_install() {
+  retry "$1" apk add --no-cache -U --quiet "${@:2}"
+}
+
+# no_options VAR LIST...: reject entries that look like command-line options.
+no_options() {
+  local var="$1" p
+  shift
+  for p in "$@"; do
+    if [[ "$p" == -* ]]; then
+      init_error "$prefix" "$var entry '$p' looks like an option, not a package name; ignoring $var."
+      return 1
+    fi
+  done
 }
 
 # Install DockerCLI if true
@@ -30,16 +46,20 @@ fi
 if [ -n "${EXTRA_PKGS//[[:space:]]/}" ]; then
   echo "$prefix Installing extra packages: $EXTRA_PKGS"
   read -ra pkgs <<< "$EXTRA_PKGS"
-  bad=0
-  for p in "${pkgs[@]}"; do
-    if [[ "$p" == -* ]]; then
-      init_error "$prefix" "EXTRA_PKGS entry '$p' looks like an option, not a package name; ignoring EXTRA_PKGS."
-      bad=1
-    fi
-  done
-  [ "$bad" -eq 0 ] && apk_install "EXTRA_PKGS" "${pkgs[@]}"
+  no_options EXTRA_PKGS "${pkgs[@]}" && apk_install "EXTRA_PKGS" "${pkgs[@]}"
 else
   echo "$prefix No custom packages found, skipping..."
+fi
+
+# Python packages from PyPI into the image's own interpreter. Wheels only work
+# without a compiler; add build-base (and headers) to EXTRA_PKGS for the rest.
+# These share borgmatic's environment: a package can upgrade or downgrade its
+# dependencies, so pin versions.
+if [ -n "${EXTRA_PIP//[[:space:]]/}" ]; then
+  echo "$prefix Installing extra Python packages: $EXTRA_PIP"
+  read -ra pips <<< "$EXTRA_PIP"
+  no_options EXTRA_PIP "${pips[@]}" && \
+    retry "EXTRA_PIP" pip install --no-cache-dir --disable-pip-version-check --quiet "${pips[@]}"
 fi
 
 # A failed install was logged above (and halted the container under

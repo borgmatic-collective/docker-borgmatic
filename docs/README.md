@@ -9,4 +9,4 @@ The [project README](../README.md) is the quick reference. These pages go deeper
 | [A backup run](backup-run.md) | One scheduled run in time order (diagram), hooks, Docker CLI support, failure handling, and what `docker stop` really does (diagram) |
 | [Secrets and restores](secrets-and-restores.md) | The two secret-file mechanisms and where each one is visible, plus the restore paths |
 
-Each diagram is an SVG with a dark twin, in [`diagrams/`](diagrams/). Every arrow is numbered and each page has an evidence table naming the file and line it comes from. A dotted arrow means no file in this repository shows it, so it is inferred. Line numbers refer to the repository at the commit this page was written.
+Each diagram is an SVG with a dark twin, in [`diagrams/`](diagrams/). Every arrow is numbered and each page with a diagram has an evidence table naming the file and line it comes from. A dotted arrow means no file in this repository shows it, so it is inferred. Line numbers refer to the repository at the commit this page was written.
