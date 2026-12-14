@@ -240,8 +240,6 @@ services:
 
 On `docker stop` the container holds shutdown until a running backup has exited, so `stop_grace_period` is the real deadline: the backup is only killed (SIGKILL from Docker) if it is still running when that period ends. With no backup running, `docker stop` returns in about 3 s. You do not need to change `S6_KILL_GRACETIME`: it only covers processes left over after the backup has exited.
 
-Older images (before 2026-12-12) were killed about 3 s after `docker stop` whatever `stop_grace_period` was set to.
-
 The container will print a warning at startup if it detects `borgmatic` being called directly (instead of `borgmatic-start`) in the active crontab.
 
 ---
@@ -259,7 +257,7 @@ secrets:
 
 If both `BORG_PASSPHRASE` and `BORG_PASSPHRASE_FILE` are set, the file value takes precedence.
 
-The expansion runs before anything else starts, and the values are written to the S6 container environment. Init scripts, scheduled backups, `docker exec` sessions that go through `with-contenv`, and one-shot `docker run IMAGE borgmatic ...` commands all see them. `FILE__NAME=/path` is the generic form of the same thing: it sets `NAME` for any variable name, not only `BORG_*` and `YOUR_*`.
+
 
 Borgmatic can also read secrets itself, with `{credential file /path}` or `{credential container name}` in its config. See [Provide your passwords](https://torsion.org/borgmatic/how-to/provide-your-passwords/).
 
@@ -375,18 +373,7 @@ commands:
 
 Using `states: [finish, fail]` on the start command ensures containers are never left stopped, even if the backup fails.
 
-Without Docker CLI, you can still control containers via the socket API directly:
-
-```yaml
-commands:
-  - before: everything
-    run:
-        - 'echo -ne "POST /v1.41/containers/mycontainer/stop HTTP/1.1\r\nHost: localhost\r\n\r\n" | nc local:/var/run/docker.sock 80 > /dev/null'
-  - after: everything
-    states: [finish, fail]
-    run:
-        - 'echo -ne "POST /v1.41/containers/mycontainer/start HTTP/1.1\r\nHost: localhost\r\n\r\n" | nc local:/var/run/docker.sock 80 > /dev/null'
-```
+Without Docker CLI you can still stop and start containers by sending `POST /containers/<name>/stop` and `/start` to the Docker socket (for example with `nc local:/var/run/docker.sock 80`).
 
 > Use `after: everything` with `states: [finish, fail]` to restart containers whether the backup succeeded or failed.
 
@@ -577,34 +564,10 @@ volumes:
 
 Stops any container carrying a `backup` label before borgmatic runs. Using a label rather than hardcoded names means you only need to update your other compose files, not this script, when services change.
 
-Label the services you want paused in their own compose files:
-
-```yaml
-services:
-  myapp:
-    labels:
-      - backup
-  mydb:
-    labels:
-      - backup
-```
-
-The script has two configuration variables at the top:
-
-```bash
-BACKUP_LABEL="backup"   # label key to filter containers — change if you use a different label
-STOP_TIMEOUT=60         # seconds to wait for graceful shutdown before force-kill
-```
 
 ### docker-start.sh — resume containers after backup
 
 Starts a compose stack after borgmatic finishes. Uses `docker compose start` rather than `up -d` to restart only containers that were previously running — it will not recreate services, pull new images, or start anything that was already stopped before the backup began.
-
-Edit the configuration variable at the top:
-
-```bash
-COMPOSE_DIR="/opt/docker/mystack"   # absolute path to your compose project directory
-```
 
 Wire both scripts together in your borgmatic config. Using `states: [finish, fail]` on the start command ensures containers are never left stopped, even when a backup errors:
 
@@ -623,34 +586,6 @@ commands:
 
 Redis supports live backups via `BGSAVE` — the container does not need to stop. This script triggers a background save and waits for it to complete. When borgmatic runs immediately after, it backs up the resulting `dump.rdb` as a regular file.
 
-Configuration variables at the top:
-
-```bash
-REDIS_CONTAINER="redis"   # name or ID of the Redis container
-WAIT_TIMEOUT=120          # max seconds to wait for BGSAVE to finish
-```
-
-You need to mount the Redis data directory into the borgmatic container as a source, and include it in your borgmatic config:
-
-```yaml
-# docker-compose.yml (borgmatic service)
-volumes:
-  - /opt/docker/mystack/redis/data:/mnt/source/redis:ro
-```
-
-```yaml
-# borgmatic config
-source_directories:
-    - /mnt/source/redis   # directory containing dump.rdb
-```
-
-```yaml
-# borgmatic hooks
-commands:
-  - before: everything
-    run:
-        - /borgscripts/redis-backup.sh
-```
 
 > **Note:** If Redis is configured with `appendonly yes`, the AOF file is what matters, not dump.rdb. In that case, stop the container before backup and start it again after — the `docker-stop.sh` / `docker-start.sh` pair handles this if the Redis container carries the `backup` label.
 
