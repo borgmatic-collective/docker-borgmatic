@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/).
 - `borgmatic config validate` runs at startup and logs errors (on by default, log only; `VALIDATE_CONFIG=false` skips it). A warning appears when the hostname looks like a random container ID and the archive name will contain it.
 - `GENERATE_SSH_KEY`, `SSH_KNOWN_HOSTS`, `SSH_KEYSCAN_HOSTS` (SSH helpers) and `EXTRA_PIP`.
 - New init services `init-ssh` and `init-borgmatic`.
+- `docs/guides.md`: Docker socket proxy with `DOCKER_HOST`, borgmatic's native monitoring hooks, an Apprise URL from the environment, and `lvm2`/`zfs` for borgmatic's snapshot support.
 - CI: a test of the real `docker stop` path with a backup running.
 
 ### Changed

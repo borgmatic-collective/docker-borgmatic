@@ -161,6 +161,8 @@ environment:
 
 Borgmatic will ping on start, success, and failure automatically.
 
+Other built-in monitors (Uptime Kuma, ntfy, Zabbix and more) are listed in [docs/guides.md](docs/guides.md#monitoring).
+
 ---
 
 ## Environment variables
@@ -186,7 +188,7 @@ Booleans accept `true`, `1`, `yes` or `on`, in any case. Failed installs are oth
 
 Any Borg or borgmatic environment variable is passed through automatically — see the [borgmatic](https://torsion.org/borgmatic/) and [Borg](https://borgbackup.readthedocs.io/) documentation for the full list.
 
-Build notes: the image has `org.opencontainers.image.*` labels; the `REVISION` build arg fills `revision` (default `unknown`; the publish workflows don't set it). s6-overlay tarballs use `ADD --checksum`: after bumping the s6 version, run `scripts/update-s6-checksums.sh` (CI runs `scripts/check-s6-checksums.sh`).
+Build notes: the image has `org.opencontainers.image.*` labels; the `REVISION` build arg (default `unknown`, not set by the publish workflows) fills `revision`. s6-overlay tarballs use `ADD --checksum`: after an s6 bump run `scripts/update-s6-checksums.sh` (CI runs `scripts/check-s6-checksums.sh`).
 
 ---
 
@@ -376,11 +378,9 @@ commands:
         - docker compose --project-directory /opt/docker/mystack start
 ```
 
-Using `states: [finish, fail]` on the start command ensures containers are never left stopped, even if the backup fails.
+With `states: [finish, fail]` containers are never left stopped, even if the backup fails. To avoid mounting the raw socket, point `DOCKER_HOST` at a socket proxy ([example](docs/guides.md#docker-access-without-the-raw-socket)).
 
 Without Docker CLI you can still stop and start containers by sending `POST /containers/<name>/stop` and `/start` to the Docker socket (for example with `nc local:/var/run/docker.sock 80`).
-
-> Use `after: everything` with `states: [finish, fail]` to restart containers whether the backup succeeded or failed.
 
 ---
 
@@ -404,7 +404,7 @@ See the [borgmatic soft failure docs](https://torsion.org/borgmatic/reference/co
 
 Restores use the `borgmaticrestore` service from `docker-compose.restore.yml`. Set `BORG_RESTORE` in `.env` to the host directory where restored files should land; it is mounted at `/mnt/restore` in the container. Run `borgmaticrestore`, not `borgmatic`: the regular service has no `/mnt/restore` mount and no FUSE privileges.
 
-Archive paths mirror what was backed up, without a leading slash. Sources mounted at `/mnt/source` in the container are stored as `mnt/source/...`.
+Archive paths have no leading slash: sources mounted at `/mnt/source` are stored as `mnt/source/...`.
 
 ### Extract (no FUSE needed)
 
@@ -430,7 +430,7 @@ docker compose down
 docker compose -f docker-compose.yml -f docker-compose.restore.yml run borgmaticrestore
 ```
 
-The override sets `command: /bin/bash`, so you land in a shell. To attach to an already-running restore container instead:
+The override sets `command: /bin/bash`, so you land in a shell. To attach to a running restore container instead:
 
 ```console
 docker exec -it Borg-restore /bin/bash
@@ -454,7 +454,7 @@ borgmatic umount --mount-point /tmp/restore
 exit
 ```
 
-The required capabilities (`SYS_ADMIN`, `/dev/fuse`, AppArmor/SELinux options) are pre-configured in `docker-compose.restore.yml`; mounting from the regular `borgmatic` service fails with a "load Fuse module" error.
+The capabilities FUSE needs (`SYS_ADMIN`, `/dev/fuse`, AppArmor/SELinux options) are set in `docker-compose.restore.yml`; the regular service fails with "load Fuse module".
 
 ### Stale lock
 
