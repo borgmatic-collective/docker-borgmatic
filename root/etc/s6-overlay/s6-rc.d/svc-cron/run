@@ -34,37 +34,6 @@ $(echo $EXTRA_PKGS | tr -s ' ' '\n')
 -----------------------------------"
 fi
 
-debug_secrets() {
-  echo "${1}: BORG_PASSPHRASE: ${BORG_PASSPHRASE}"
-  echo "${1}: BORG_PASSPHRASE_FILE: ${BORG_PASSPHRASE_FILE}"
-  echo "${1}: YOUR_PASSPHRASE: ${YOUR_PASSPHRASE}"
-  echo "${1}: YOUR_PASSPHRASE_FILE: ${YOUR_PASSPHRASE_FILE}"
-}
-
-[[ "${DEBUG_SECRETS}" = "true" || "${DEBUG_SECRETS}" = "1" ]] && debug_secrets "Before"
-
-# Expand *_FILE variables into their base counterparts.
-# compgen -e lists only variable names, avoiding issues with multi-line values.
-for var_name in $(compgen -e | grep -E '^(BORG|YOUR)'); do
-  [[ "$var_name" =~ _FILE$ ]] || continue
-
-  var_value="${!var_name}"
-  original_var_name="${var_name%_FILE}"
-  original_var_value="${!original_var_name}"
-
-  if [ -n "$var_value" ] && [ -s "$var_value" ]; then
-    [ -n "$original_var_value" ] && echo "Note: $original_var_name was already set but is being overwritten by $var_name"
-    export "${original_var_name}=$(cat "${var_value}")"
-    echo "Setting $original_var_name from the content of $var_value"
-    unset "$var_name"
-    echo "Unsetting $var_name"
-  else
-    echo "Error: File $var_value does not exist or is empty."
-  fi
-done
-
-[[ "${DEBUG_SECRETS}" = "true" || "${DEBUG_SECRETS}" = "1" ]] && debug_secrets "After"
-
 if [[ "$CRON" = "false" ]]; then
     echo "Disabling cron, removing configuration"
     echo "# Cron disabled" > /etc/crontabs/root

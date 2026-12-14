@@ -5,3 +5,13 @@ trap 'echo "[borgmatic] Caught signal, forwarding to borgmatic (PID $borgmatic_p
 borgmatic "$@" &
 borgmatic_pid=$!
 wait $borgmatic_pid
+status=$?
+
+# `wait` returns early (status > 128) when a trapped signal arrives. Wait again
+# so this wrapper stays alive until borgmatic has actually exited; the S6
+# shutdown in svc-cron/finish relies on that.
+if [ "$status" -gt 128 ] && kill -0 "$borgmatic_pid" 2>/dev/null; then
+  wait $borgmatic_pid
+  status=$?
+fi
+exit $status

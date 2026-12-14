@@ -1,7 +1,7 @@
 services:
   borgmatic:
     image: ghcr.io/borgmatic-collective/borgmatic:latest
-    container_name: Borgmatic
+    container_name: borgmatic
     # Set a fixed hostname so borgmatic's {hostname} archive name format stays
     # consistent across container rebuilds. Without this, each rebuild gets a
     # new random hostname, causing prune and compact to miss older archives.
@@ -23,6 +23,9 @@ services:
     environment:
       - TZ=${TZ}
       - BORG_PASSPHRASE=${BORG_PASSPHRASE}
+      # Better: keep the passphrase out of `docker inspect` by reading it from a
+      # file (Docker/Compose secret). Remove BORG_PASSPHRASE above and use:
+      # - BORG_PASSPHRASE_FILE=/run/secrets/borg_passphrase
       # Pass through env vars used in borgmatic config files (${VAR} expansion)
       # - BORG_SOURCE_1=${BORG_SOURCE_1}
       # - BORG_REPO=${BORG_REPO}
@@ -44,4 +47,14 @@ services:
         max-size: 10m
         max-file: "3"
     restart: unless-stopped
+    # The container runs as root (Borg needs to read arbitrary files) but never
+    # needs to gain further privileges.
+    security_opt:
+      - no-new-privileges:true
     stop_grace_period: 10m  # allow in-progress backups to finish cleanly on docker stop
+    # secrets:
+    #   - borg_passphrase
+
+# secrets:
+#   borg_passphrase:
+#     file: ./data/secrets/borg_passphrase
