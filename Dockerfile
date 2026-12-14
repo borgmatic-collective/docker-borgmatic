@@ -112,4 +112,9 @@ VOLUME /root/.local/state/borgmatic
 VOLUME /root/.config/borg
 VOLUME /root/.cache/borg
 
+# Healthy while crond runs; HEALTHCHECK_MAX_AGE adds a last-success age limit.
+# The long start period covers package installs at startup.
+HEALTHCHECK --interval=60s --timeout=10s --start-period=5m --retries=3 \
+    CMD [ "/usr/local/bin/healthcheck" ]
+
 ENTRYPOINT [ "/init" ]

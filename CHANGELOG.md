@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/).
 - `STRICT_INIT` (boolean): a failed package install, invalid `CRON`/`EXTRA_CRON` schedule, missing secret file or failing custom init script stops the container with exit code 1. Off by default. See `docs/options.md`.
 - Startup checks that only log: `TZ` not a known zone, `CRON_COMMAND` set without `CRON`, multi-line `CRON_COMMAND`, `EXTRA_CRON` lines without a valid schedule.
 - `apk add` is tried three times before giving up.
+- Image `HEALTHCHECK`: healthy while `crond` runs. Optional `HEALTHCHECK_MAX_AGE` (for example `25h`) also requires a successful `borgmatic-start` run within that time; the time is stored in `/root/.local/state/borgmatic/last-success`.
+- `BORGMATIC_LOCK=true`: a `borgmatic-start` run exits 75 instead of overlapping a still-running one.
+- `CRON_JITTER` (random delay in seconds), `NICE` and `IONICE` for borgmatic runs started by `borgmatic-start`.
+- CI: a test of the real `docker stop` path with a backup running.
 
 ### Changed
 
