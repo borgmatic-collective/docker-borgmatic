@@ -5,6 +5,7 @@ The [project README](../README.md) is the quick reference. These pages go deeper
 | Page | Covers |
 | --- | --- |
 | [Image and startup](image-and-startup.md) | How the image is built, what starts in what order, scheduling, and what the container touches (diagram) |
+| [Environment options](options.md) | Every variable the image reads, boolean parsing, `STRICT_INIT` and failure handling |
 | [A backup run](backup-run.md) | One scheduled run in time order (diagram), hooks, Docker CLI support, failure handling, and what `docker stop` really does (diagram) |
 | [Secrets and restores](secrets-and-restores.md) | The two secret-file mechanisms and where each one is visible, plus the restore paths |
 

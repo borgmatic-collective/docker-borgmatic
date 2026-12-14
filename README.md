@@ -171,13 +171,16 @@ Borgmatic will ping on start, success, and failure automatically.
 | `BORG_PASSPHRASE` | Repository encryption passphrase | — |
 | `BORG_PASSPHRASE_FILE` | Path to a file containing the passphrase (see [Secret files](#secret-files)) | — |
 | `BORG_RSH` | SSH command for remote repos, e.g. `ssh -i /root/.ssh/id_ed25519 -p 50221` | — |
-| `CRON` | Cron schedule for borgmatic (see [Scheduling](#scheduling)) | — |
+| `CRON` | Cron schedule, five fields or `@daily` etc. (see [Scheduling](#scheduling)); `false` disables | — |
 | `CRON_COMMAND` | Command cron runs | `borgmatic-start --stats -v 0 2>&1` |
 | `EXTRA_CRON` | Additional cron lines appended verbatim | — |
-| `DOCKERCLI` | Set to `true` to install Docker CLI and Compose at startup | — |
+| `DOCKERCLI` | Boolean: install Docker CLI and Compose at startup | — |
 | `EXTRA_PKGS` | Space-separated Alpine packages to install at startup | — |
-| `DEBUG_SECRETS` | Set to `true` or `1` to log whether the passphrase variables are set, and their length, before/after expansion (values are never logged) | — |
+| `DEBUG_SECRETS` | Boolean: log whether the passphrase variables are set, and their length (never the values) | — |
 | `S6_CMD_WAIT_FOR_SERVICES` | Baked in as `1`: s6 starts the cron service before the container is "up". Leave it set | `1` |
+| `STRICT_INIT` | Boolean: a failed package install, invalid `CRON`, missing secret file or failing init script stops the container with exit code 1 | — |
+
+Booleans accept `true`, `1`, `yes` or `on`, in any case. Failed installs are otherwise logged and cron still starts. Full reference: [docs/options.md](docs/options.md).
 
 Any Borg or borgmatic environment variable is passed through automatically — see the [borgmatic](https://torsion.org/borgmatic/) and [Borg](https://borgbackup.readthedocs.io/) documentation for the full list.
 

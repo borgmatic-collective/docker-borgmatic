@@ -1,18 +1,48 @@
 #!/command/with-contenv bash
 
+. /usr/local/lib/docker-borgmatic/common.sh
+
+prefix="[custom-init]"
+
+# apk_install LABEL PKG...: up to three attempts, because the Alpine mirror is
+# reached over the network at every container start.
+apk_install() {
+  local label="$1" attempt
+  shift
+  for attempt in 1 2 3; do
+    apk add --no-cache -U --quiet "$@" && return 0
+    echo "$prefix apk add for $label failed (attempt $attempt of 3)"
+    [ "$attempt" -lt 3 ] && sleep 3
+  done
+  init_error "$prefix" "could not install $label; check network access to the Alpine mirror and the package names."
+  return 1
+}
+
 # Install DockerCLI if true
-if [ "${DOCKERCLI}" == "true" ]; then
-  echo "[custom-init] Installing Docker CLI and Docker Compose..."
-  apk add --no-cache -U --quiet docker-cli docker-cli-compose
+if is_true "${DOCKERCLI}"; then
+  echo "$prefix Installing Docker CLI and Docker Compose..."
+  apk_install "Docker CLI" docker-cli docker-cli-compose
 else
-  echo "[custom-init] Docker CLI variable not set, skipping..."
+  echo "$prefix Docker CLI variable not set, skipping..."
 fi
 
 # Install additional packages (space-separated list)
-if [ -v EXTRA_PKGS ]; then
-  echo "[custom-init] Installing extra packages: $EXTRA_PKGS"
+if [ -n "${EXTRA_PKGS//[[:space:]]/}" ]; then
+  echo "$prefix Installing extra packages: $EXTRA_PKGS"
   read -ra pkgs <<< "$EXTRA_PKGS"
-  apk add --no-cache -U --quiet "${pkgs[@]}"
+  bad=0
+  for p in "${pkgs[@]}"; do
+    if [[ "$p" == -* ]]; then
+      init_error "$prefix" "EXTRA_PKGS entry '$p' looks like an option, not a package name; ignoring EXTRA_PKGS."
+      bad=1
+    fi
+  done
+  [ "$bad" -eq 0 ] && apk_install "EXTRA_PKGS" "${pkgs[@]}"
 else
-  echo "[custom-init] No custom packages found, skipping..."
+  echo "$prefix No custom packages found, skipping..."
 fi
+
+# A failed install was logged above (and halted the container under
+# STRICT_INIT). Do not fail this oneshot: that would stop crond from starting
+# and silently skip every scheduled backup.
+exit 0

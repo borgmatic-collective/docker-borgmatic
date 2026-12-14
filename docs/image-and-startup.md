@@ -25,8 +25,8 @@ Publishing is done by GitHub Actions: after the "Docker CI" workflow succeeds on
 | Order | Service | Type | What it does | Source |
 | :---: | --- | --- | --- | --- |
 | 1 | `init-envfile` | oneshot | Resolves secret files: for every `FILE__NAME=/path` and every `BORG_*_FILE` / `YOUR_*_FILE`, writes the file content to `/run/s6/container_environment/` and removes the pointer variable. Handles `DEBUG_SECRETS` | `init-envfile/run` |
-| 2 | `init-custom-packages` | oneshot | With `DOCKERCLI=true`, runs `apk add docker-cli docker-cli-compose`. With `EXTRA_PKGS`, installs those too | `init-custom-packages/run:3-18`, `dependencies.d/init-envfile` |
-| 3 | `init-custom-scripts` | oneshot | Runs `/custom-cont-init.d/*.sh` in filename order. A non-zero exit only logs a warning | `init-custom-scripts/run:3-22`, `dependencies.d/init-custom-packages` |
+| 2 | `init-custom-packages` | oneshot | With `DOCKERCLI`, runs `apk add docker-cli docker-cli-compose`. With `EXTRA_PKGS`, installs those too. Three attempts each; a failure is logged and startup continues, unless `STRICT_INIT` halts it | `init-custom-packages/run:20-46`, `dependencies.d/init-envfile` |
+| 3 | `init-custom-scripts` | oneshot | Runs `/custom-cont-init.d/*.sh` in filename order. A non-zero exit logs a warning (fatal with `STRICT_INIT`) | `init-custom-scripts/run:5-26`, `dependencies.d/init-custom-packages` |
 | 4 | `init-config-end` | oneshot | Empty marker that ends init | `init-config-end/up:1`, `dependencies.d/` |
 | 5 | `svc-cron` | longrun | Prints versions, writes the crontab, then `exec`s `crond -f`. Its `finish` script holds shutdown until a running backup exits | `svc-cron/run`, `svc-cron/finish`, `dependencies.d/init-config-end` |
 | 5 | `svc-cron-log` | longrun | Prefixes every line of `svc-cron` output with a timestamp. Everything goes to Docker's log driver | `svc-cron-log/run:3-5`, `svc-cron/producer-for` |
@@ -37,12 +37,14 @@ Publishing is done by GitHub Actions: after the "Docker CI" workflow succeeds on
 
 `svc-cron/run` decides the crontab in this order (the README's [Scheduling](../README.md#scheduling) section has the user-facing version):
 
-1. `CRON=false` writes a comment-only crontab: no scheduled backups (`svc-cron/run:37-40`).
-2. `CRON` set: `<CRON> <CRON_COMMAND>` becomes the only entry. `CRON_COMMAND` defaults to `borgmatic-start --stats -v 0 2>&1` (`svc-cron/run:41-44`).
-3. Otherwise `/etc/borgmatic.d/crontab.txt` if present, else `0 1 * * *` plus the default command (`svc-cron/run:45-53`).
-4. `EXTRA_CRON` is appended whichever branch ran (`svc-cron/run:55`).
+1. `CRON=false` (any case) writes a comment-only crontab: no scheduled backups. `crond` still runs, because a one-shot command and the healthcheck expect it. `EXTRA_CRON` jobs still apply (`svc-cron/run:66-74`).
+2. `CRON` set and non-empty (an empty `CRON=` counts as unset): `<CRON> <CRON_COMMAND>` becomes the only entry. `CRON_COMMAND` defaults to `borgmatic-start --stats -v 0 2>&1` (`svc-cron/run:75-84`).
+3. Otherwise `/etc/borgmatic.d/crontab.txt` if present, else `0 1 * * *` plus the default command (`svc-cron/run:85-93`).
+4. `EXTRA_CRON` is appended whichever branch ran, and each line is checked for a valid schedule (`svc-cron/run:95-103`).
 
-A crontab that calls `borgmatic` directly instead of `borgmatic-start` produces a startup warning, because SIGTERM would not be forwarded (`svc-cron/run:59-75`). The cron expression syntax itself is BusyBox `crond`, not borgmatic.
+The schedule is checked for five fields or an `@macro`; an invalid one is logged as an error (fatal with `STRICT_INIT`). `CRON_COMMAND` must be one line, and it is ignored (with a warning) unless `CRON` is set.
+
+A crontab that calls `borgmatic` directly instead of `borgmatic-start` produces a startup warning, because SIGTERM would not be forwarded (`svc-cron/run:107-124`). The cron expression syntax itself is BusyBox `crond`, not borgmatic.
 
 ## What the container touches
 
@@ -59,10 +61,10 @@ The diagram shows one container that mostly reads from the host and writes only 
 | 2 | Hook scripts, optional, mounted read-only at `/borgscripts` | `docker-compose.yml:17-18` (commented), README "Hook scripts" |
 | 3 | Secret files: `*_FILE` and `FILE__*` variables point at files | `init-envfile/run`, README "Secret files" |
 | 4 | KeePassXC database and shim, optional, mounted read-only | `data/borgscripts/init-keepassxc-cli.sh:1-17`, README "KeePassXC credential support" |
-| 5 | Docker socket, only useful with `DOCKERCLI=true` | `init-custom-packages/run:4-6`, `docker-compose.yml:21-22` (commented) |
+| 5 | Docker socket, only useful with `DOCKERCLI=true` | `init-custom-packages/run:20-26`, `docker-compose.yml:21-22` (commented) |
 | 6 | Healthchecks.io ping URL | README "Healthchecks.io" |
 | 7 | Apprise notification targets | README "Notifications with Apprise" |
-| 8 | Config directory with config files and `crontab.txt` | `docker-compose.yml:12`, `svc-cron/run:46-48` |
+| 8 | Config directory with config files and `crontab.txt` | `docker-compose.yml:12`, `svc-cron/run:86-88` |
 | 9 | Borg config, cache, SSH keys and borgmatic state | `docker-compose.yml:13-16` |
 | 10 | Repository | `docker-compose.yml:11` |
 | 11 | The restore container uses the same repository mount | `docker-compose.restore.yml:11` |
