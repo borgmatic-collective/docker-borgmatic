@@ -12,6 +12,17 @@ Includes [Borg](https://github.com/borgbackup/borg), [Borgmatic](https://github.
 
 ---
 
+## How a backup run works
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/borgmatic-collective/docker-borgmatic/master/docs/diagrams/run-lifecycle-dark.svg">
+  <img src="https://raw.githubusercontent.com/borgmatic-collective/docker-borgmatic/master/docs/diagrams/run-lifecycle.svg" alt="Sequence diagram of one scheduled backup run: crond starts borgmatic-start, which runs borgmatic; borgmatic stops labelled containers through the Docker socket, pings monitoring, dumps databases and creates the archive, sends a finish ping or failure alerts, starts the containers again and returns its exit code." width="960">
+</picture>
+
+Dashed parts are optional. Step-by-step evidence, the `docker stop` behaviour, secrets and restores are in [docs/](docs/README.md).
+
+---
+
 ## Tags
 
 | Tag | Description |
