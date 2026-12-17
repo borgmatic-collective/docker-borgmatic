@@ -73,7 +73,7 @@ upload_rate_limit: 0
 ssh_command: ssh -i /root/.ssh/id_ed25519
 
 # Alternate remote borg executable.
-borg_remote_path: borg1
+remote_path: borg1
 
 # Umask for borg create.
 umask: 0077

@@ -1,10 +1,11 @@
 #!/bin/bash
 # shellcheck shell=bash
-# Runs after the borgmatic run finishes (success or failure — use states: [finish, fail]).
+# Runs after a backup finishes (success or failure — use states: [finish, fail]).
 # Mount this directory to /etc/borgmatic.d/ and reference it in your borgmatic config:
 #
 #   commands:
-#     - after: everything
+#     - after: configuration
+#       when: [create]
 #       states: [finish, fail]
 #       run:
 #           - /etc/borgmatic.d/after-backup

@@ -10,7 +10,7 @@
 #           - /etc/borgmatic.d/failed-backup
 #
 # If you use before-backup to stop containers, reference after-backup here too
-# (or combine into a single after: everything with states: [finish, fail] entry)
+# (an after: configuration entry with when: [create] and states: [finish, fail])
 # so containers are never left stopped after a failed backup.
 #
 # Requires DOCKERCLI=true and /var/run/docker.sock mounted.

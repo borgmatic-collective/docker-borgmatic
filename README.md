@@ -16,7 +16,7 @@ Includes [Borg](https://github.com/borgbackup/borg), [Borgmatic](https://github.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/borgmatic-collective/docker-borgmatic/master/docs/diagrams/run-lifecycle-dark.svg">
-  <img src="https://raw.githubusercontent.com/borgmatic-collective/docker-borgmatic/master/docs/diagrams/run-lifecycle.svg" alt="Sequence diagram of one scheduled backup run: crond starts borgmatic-start, which runs borgmatic; borgmatic stops labelled containers through the Docker socket, pings monitoring, dumps databases and creates the archive, sends a finish ping or failure alerts, starts the containers again and returns its exit code." width="960">
+  <img src="https://raw.githubusercontent.com/borgmatic-collective/docker-borgmatic/master/docs/diagrams/run-lifecycle.svg" alt="Sequence diagram of one scheduled backup run: crond starts borgmatic-start, which runs borgmatic; borgmatic pings monitoring, stops labelled containers through the Docker socket, dumps databases and creates the archive, starts the containers again, sends a finish ping or failure alerts and returns its exit code." width="960">
 </picture>
 
 Dashed parts are optional. Step-by-step evidence, the `docker stop` behaviour, secrets and restores are in [docs/](docs/README.md).
@@ -102,18 +102,20 @@ The repository's [`data/borgmatic.d/`](data/borgmatic.d) directory holds example
 | `config.yaml.example` | Remote repository with SSH and passcommand |
 | `config.full.yaml.example` | Annotated reference covering all common options |
 | `before-backup.example` | Hook script template run before each backup |
-| `after-backup.example` | Hook script template run after each successful backup |
+| `after-backup.example` | Hook script template run after each backup, successful or not |
 | `failed-backup.example` | Hook script template run on error |
 
 To use the hook scripts, make them executable and reference them in your config:
 
 ```yaml
 commands:
-  - before: everything
+  - before: configuration
+    when: [create]
     run:
         - /etc/borgmatic.d/before-backup
-  - after: everything
-    states: [finish]
+  - after: configuration
+    when: [create]
+    states: [finish, fail]
     run:
         - /etc/borgmatic.d/after-backup
   - after: everything
@@ -369,16 +371,18 @@ The repository ships ready-to-use `docker-stop.sh` and `docker-start.sh` scripts
 
 ```yaml
 commands:
-  - before: everything
+  - before: configuration
+    when: [create]
     run:
         - docker ps -q -f "label=backup" | xargs --no-run-if-empty docker container stop -t 60
-  - after: everything
+  - after: configuration
+    when: [create]
     states: [finish, fail]
     run:
         - docker compose --project-directory /opt/docker/mystack start
 ```
 
-With `states: [finish, fail]` containers are never left stopped, even if the backup fails. To avoid mounting the raw socket, point `DOCKER_HOST` at a socket proxy ([example](docs/guides.md#docker-access-without-the-raw-socket)).
+`when: [create]` stops containers only for backups, not for `repo-list` and the like; `states: [finish, fail]` restarts them even after a failure. See [stop and start hooks](docs/guides.md#container-stop-and-start-hooks). To avoid mounting the raw socket, point `DOCKER_HOST` at a socket proxy ([example](docs/guides.md#docker-access-without-the-raw-socket)).
 
 Without Docker CLI you can still stop and start containers by sending `POST /containers/<name>/stop` and `/start` to the Docker socket (for example with `nc local:/var/run/docker.sock 80`).
 
@@ -536,10 +540,12 @@ volumes:
 
 ```yaml
 commands:
-  - before: everything
+  - before: configuration
+    when: [create]
     run:
         - /borgscripts/docker-stop.sh
-  - after: everything
+  - after: configuration
+    when: [create]
     states: [finish, fail]
     run:
         - /borgscripts/docker-start.sh
@@ -565,20 +571,22 @@ volumes:
 
 ### docker-stop.sh — pause containers before backup
 
-Stops any container carrying a `backup` label before borgmatic runs, so you update your other compose files, not this script, when services change.
+Stops any container carrying a `backup` label before a backup, so you update your other compose files, not this script, when services change.
 
 ### docker-start.sh — resume containers after backup
 
-Starts a compose stack after borgmatic finishes. Uses `docker compose start` rather than `up -d`: it restarts only stopped containers and does not recreate services or pull images.
+Starts a compose stack after a backup finishes. Uses `docker compose start` rather than `up -d`: it restarts only stopped containers and does not recreate services or pull images.
 
-Wire both scripts together in your borgmatic config. Using `states: [finish, fail]` on the start command ensures containers are never left stopped, even when a backup errors:
+Wire both scripts together in your borgmatic config:
 
 ```yaml
 commands:
-  - before: everything
+  - before: configuration
+    when: [create]
     run:
         - /borgscripts/docker-stop.sh
-  - after: everything
+  - after: configuration
+    when: [create]
     states: [finish, fail]
     run:
         - /borgscripts/docker-start.sh

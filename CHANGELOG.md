@@ -22,12 +22,14 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
 ### Changed
 
+- Container stop/start examples use `before: configuration` / `after: configuration` with `when: [create]`, so `borgmatic repo-list` and other non-backup commands no longer restart containers. If you copied the old `everything` hooks, update your config: they also leave containers stopped when the stop hook fails.
 - One boolean parser for every on/off option: `true`, `1`, `yes`, `on`, any case. `DOCKERCLI` used to accept only `true`, and `DEBUG_SECRETS` only `true` or `1`; both now accept the full set. Values that were off stay off.
 - An empty `CRON=` (for example `CRON=${CRON}` in a compose file) is now treated as unset and gets the default schedule; it used to write an invalid crontab line.
 - `CRON=false` is matched case-insensitively.
 
 ### Fixed
 
+- `config.full.yaml.example` did not validate: `borg_remote_path` is now `remote_path`.
 - A failing `EXTRA_PKGS` install (bad name, no network) used to leave the container running with no `crond`, so no backup ever ran. It is now logged as an error and cron starts (or, with `STRICT_INIT`, the container stops).
 - An unavailable Docker CLI no longer breaks the version banner.
 - Unquoted `$EXTRA_PKGS` in `svc-cron/run` (ShellCheck SC2086); CI no longer excludes SC2086.

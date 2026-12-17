@@ -27,10 +27,14 @@ checks:
       frequency: 4 weeks
 
 commands:
-    - before: everything
+    - before: configuration
+      when:
+          - create
       run:
           - echo "Starting a backup job."
-    - after: everything
+    - after: configuration
+      when:
+          - create
       states:
           - finish
       run:
