@@ -2,6 +2,7 @@ name: Docker CI
 
 on:
   push:
+    branches: [master]
     paths:
       - Dockerfile
       - requirements.txt
