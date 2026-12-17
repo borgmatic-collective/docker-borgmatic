@@ -874,6 +874,12 @@ jobs:
           echo "$out" | grep -q "ssh-check" && fail "warned with nothing wrong"
           docker exec test-hk healthcheck || fail "unhealthy with nothing wrong"
 
+          # The check reads the config on every call, so it must not run the user's hooks
+          docker exec test-hk sh -c 'printf "commands:\n  - before: configuration\n    run: [touch /tmp/hook-ran]\n  - before: repository\n    run: [touch /tmp/hook-ran]\n" >> /etc/borgmatic.d/config.yaml'
+          docker exec test-hk ssh-host-key-check
+          docker exec test-hk test -e /tmp/hook-ran && fail "the host key check ran the user's hooks"
+          docker exec test-hk sed -i '/^commands:/,$d' /etc/borgmatic.d/config.yaml
+
           # Checking turned off
           ssh_config 'Host *\n  StrictHostKeyChecking no\n'
           backup

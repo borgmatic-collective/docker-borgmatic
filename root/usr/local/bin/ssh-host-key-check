@@ -15,13 +15,14 @@ Problems are recorded in STATE_DIR for the health check. Exit status: 78 when
 fail mode should stop the run, otherwise 0.
 """
 
-import json
 import os
 import re
 import shlex
 import shutil
 import subprocess
 import sys
+
+from ruamel.yaml import YAML
 
 PREFIX = "[ssh-check]"
 STATE_DIR = "/run/docker-borgmatic/ssh-problems"
@@ -97,13 +98,15 @@ def config_arguments(args):
 
 
 def load_configs(args):
-    result = run([BORGMATIC, *config_arguments(args), "config", "show", "--json"], 60)
+    # Not `config show`: that runs the user's command hooks (stop containers,
+    # ping monitors), and `config validate` runs none.
+    result = run([BORGMATIC, *config_arguments(args), "config", "validate", "--show"], 60)
     if result is None or result.returncode != 0:
         return []  # borgmatic reports its own config errors
-    start = re.search(r"^\[", result.stdout, re.MULTILINE)
-    if not start:
-        return []
-    return json.loads(result.stdout[start.start() :])
+    # One YAML document per config (no leading `---` for a single one), then a
+    # "summary:" or "All configuration files are valid" trailer.
+    documents = re.split(r"^(?:summary:|All configuration files are valid)$", result.stdout, flags=re.MULTILINE)[0]
+    return [config for config in YAML(typ="safe", pure=True).load_all(documents) if config]
 
 
 def parse_repository(path):

@@ -7,7 +7,7 @@ With `StrictHostKeyChecking no`, ssh connects even when the server's host key ha
 
 ## When it runs and what happens
 
-It runs at startup and before every run that goes through `borgmatic`, including cron jobs that call `borgmatic` directly. A problem is logged as `[ssh-check] WARNING`, sent to `SSH_HOST_KEY_NOTIFY_URL` if set, and makes the [health check](options.md#health-check-and-last-success) fail until a later check passes. To re-check after fixing it: `docker exec borgmatic ssh-host-key-check`.
+It runs at startup and before every run that goes through `borgmatic`, including cron jobs that call `borgmatic` directly. Reading your config for the check runs none of your command hooks. A problem is logged as `[ssh-check] WARNING`, sent to `SSH_HOST_KEY_NOTIFY_URL` if set, and makes the [health check](options.md#health-check-and-last-success) fail until a later check passes. To re-check after fixing it: `docker exec borgmatic ssh-host-key-check`.
 
 Backups are not stopped. With `SSH_HOST_KEY_CHECK=fail`, a run with a problem exits 78 and borgmatic is not started, so borgmatic's own `fail` hooks do not fire: use the notification URL or monitor the health check. `INIT_REPO` is not blocked. Startup never stops the container, with or without `STRICT_INIT`.
 
