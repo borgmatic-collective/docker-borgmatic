@@ -1,10 +1,11 @@
 #!/bin/bash
 # shellcheck shell=bash
-# Runs before the borgmatic run starts.
+# Runs before a backup starts.
 # Mount this directory to /etc/borgmatic.d/ and reference it in your borgmatic config:
 #
 #   commands:
-#     - before: everything
+#     - before: configuration
+#       when: [create]
 #       run:
 #           - /etc/borgmatic.d/before-backup
 #

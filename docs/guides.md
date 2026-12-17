@@ -1,4 +1,4 @@
-# Guides: Docker access, monitoring, snapshots, notifications
+# Guides: Docker access, stop and start hooks, monitoring, snapshots, notifications
 
 Short pointers for things borgmatic itself documents. Option names below were checked against the [borgmatic configuration reference](https://torsion.org/borgmatic/reference/configuration/); follow the links for the options inside each section.
 
@@ -40,6 +40,18 @@ borgmatic can report to monitoring services itself, with no extra tooling in the
 | Apprise | `apprise` |
 
 borgmatic has no Prometheus Pushgateway hook, so there is nothing to configure for that. The container itself can also be watched: see `HEALTHCHECK_MAX_AGE` in [options](options.md#health-check-and-last-success).
+
+## Container stop and start hooks
+
+The examples that stop containers use `before: configuration` and `after: configuration` hooks ([command hooks reference](https://torsion.org/borgmatic/reference/configuration/command-hooks/)):
+
+- `when: [create]` limits both hooks to runs that back up, so `borgmatic repo-list` and other commands leave your containers alone.
+- `states: [finish, fail]` on the start hook restarts them even if the backup or the stop hook fails.
+- Containers stop once per config file and stay stopped until all its repositories and actions, including `prune`, `compact` and `check`, have finished.
+
+To stop them only during `create`, use `before: action` / `after: action` instead. That stops and starts them once per repository. List any [soft failure](../README.md#soft-failure-for-intermittent-targets) check before the stop command: an exit code of 75 from an `action` hook skips the matching `after: action` hook.
+
+Do not use `everything` hooks for this. If a `before: everything` hook fails, borgmatic exits without running the `after: everything` hooks.
 
 ## Notifications with a URL from the environment
 

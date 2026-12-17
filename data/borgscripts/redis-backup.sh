@@ -21,10 +21,11 @@
 #   volumes:
 #       - /opt/docker/mystack/redis/data:/mnt/source/redis:ro
 #
-# Wire this up as a before:everything hook in your borgmatic config:
+# Wire this up as a before: configuration hook in your borgmatic config:
 #
 #   commands:
-#     - before: everything
+#     - before: configuration
+#       when: [create]
 #       run:
 #           - /borgscripts/redis-backup.sh
 
