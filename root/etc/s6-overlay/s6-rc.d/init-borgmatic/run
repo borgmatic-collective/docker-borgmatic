@@ -1,6 +1,7 @@
 #!/command/with-contenv bash
 
 # Startup checks and repository creation, after packages and custom scripts.
+#   SSH_HOST_KEY_CHECK  host key warnings (see ssh-host-key-check); off skips
 #   VALIDATE_CONFIG   on by default; false skips `borgmatic config validate`
 #   INIT_REPO=true    run `borgmatic repo-create --encryption $ENCRYPTION`
 #   ENCRYPTION        encryption mode for INIT_REPO, default repokey-blake2
@@ -48,13 +49,16 @@ if [[ "$(hostname)" =~ ^[0-9a-f]{12}$ ]]; then
   fi
 fi
 
+# Warns only, also in fail mode: that stops backup runs, not the container.
+[ "$valid" -eq 1 ] && /usr/local/bin/ssh-host-key-check --startup
+
 if is_true "${INIT_REPO}"; then
   if [ "$valid" -eq 0 ]; then
     echo "$prefix Skipping INIT_REPO because the config is invalid."
   else
     enc="${ENCRYPTION:-repokey-blake2}"
     echo "$prefix INIT_REPO: borgmatic repo-create --encryption $enc (does nothing if the repository exists)"
-    if out=$(borgmatic repo-create --encryption "$enc" 2>&1); then
+    if out=$(SSH_HOST_KEY_CHECK=off borgmatic repo-create --encryption "$enc" 2>&1); then
       log_lines "$out"
       echo "$prefix INIT_REPO: done. If a new repository was created, export its key and keep it safe: https://torsion.org/borgmatic/how-to/set-up-backups/"
     else

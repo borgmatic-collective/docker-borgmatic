@@ -1,12 +1,25 @@
 #!/usr/bin/env bash
-# Image HEALTHCHECK. Healthy when crond is running and, if HEALTHCHECK_MAX_AGE
-# is set, a borgmatic-start run succeeded within that time.
+# Image HEALTHCHECK. Healthy when crond is running, no SSH host key problem is
+# recorded (SSH_HOST_KEY_HEALTHCHECK=false ignores those) and, if
+# HEALTHCHECK_MAX_AGE is set, a borgmatic-start run succeeded within that time.
 #   HEALTHCHECK_MAX_AGE=90000   seconds, or with a suffix: 90s, 30m, 25h, 2d
 
 if ! pgrep -x crond > /dev/null; then
   echo "unhealthy: crond is not running"
   exit 1
 fi
+
+# Written by ssh-host-key-check, removed by it when a later check passes.
+case "${SSH_HOST_KEY_HEALTHCHECK,,}" in
+  false | 0 | no | off) ;;
+  *)
+    for problem in /run/docker-borgmatic/ssh-problems/*; do
+      [ -s "$problem" ] || continue
+      echo "unhealthy: $(head -n 1 "$problem")"
+      exit 1
+    done
+    ;;
+esac
 
 [ -z "${HEALTHCHECK_MAX_AGE}" ] && exit 0
 

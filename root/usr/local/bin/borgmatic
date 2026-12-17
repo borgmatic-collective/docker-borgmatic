@@ -1,2 +1,8 @@
 #!/usr/bin/env bash
+# Every borgmatic call goes through here, including cron jobs that do not use
+# borgmatic-start. The SSH host key check only warns, unless it exits 78
+# (SSH_HOST_KEY_CHECK=fail). Keep the `exec`: borgmatic-start's SIGTERM has to
+# reach borgmatic itself.
+/usr/local/bin/ssh-host-key-check -- "$@"
+[ $? -eq 78 ] && exit 78
 exec /usr/local/bin/borgmatic.bin "$@"
