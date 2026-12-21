@@ -2,6 +2,7 @@ name: Docker CI
 
 on:
   push:
+    branches: [master]
     paths:
       - Dockerfile
       - requirements.txt
@@ -136,7 +137,7 @@ jobs:
         run: |
           find root -type f \( -name "run" -o -name "finish" \) \
             -exec shellcheck --shell=bash --exclude=SC1091 {} +
-          shellcheck --shell=bash --exclude=SC1091 root/usr/local/bin/borgmatic-start root/usr/local/bin/healthcheck root/usr/local/lib/docker-borgmatic/common.sh
+          shellcheck --shell=bash --exclude=SC1091 root/usr/local/bin/borgmatic root/usr/local/bin/borgmatic-start root/usr/local/bin/healthcheck root/usr/local/lib/docker-borgmatic/common.sh
           shellcheck --shell=bash scripts/check-python-version-sync.sh
           shellcheck --shell=bash scripts/test-backup-restore.sh
 
@@ -783,12 +784,16 @@ jobs:
           repositories:
             - path: /mnt/repo
               label: r
+          keep_daily: 7
           CFG
           vols="-v /tmp/su/cfg:/etc/borgmatic.d -v /tmp/su/repo:/mnt/repo -v /tmp/su/src:/mnt/source:ro"
           # First start creates the repository and runs one backup
           docker run -d --name test-startup $vols -e BORG_PASSPHRASE=ci-start-test -e INIT_REPO=true -e BACKUP_ON_START=true \
             -e CRON="0 3 * * *" ${{ env.IMAGE }}
           timeout 90 bash -c 'until docker logs test-startup 2>&1 | grep -q "Archive name:"; do sleep 1; done'
+          # "Archive name:" comes before prune, compact and check: wait for the
+          # whole run, or removing the container can leave the repository locked
+          timeout 90 bash -c 'until docker exec test-startup test -f /root/.local/state/borgmatic/last-success; do sleep 1; done'
           logs=$(docker logs test-startup 2>&1)
           echo "$logs" | grep -q "INIT_REPO: done" || { echo "INIT_REPO did not finish"; exit 1; }
           echo "$logs" | grep -q "borgmatic config validate: OK" || { echo "Validation line missing"; exit 1; }
@@ -797,7 +802,8 @@ jobs:
           # Second start with an existing repository must not fail
           docker run -d --name test-startup2 $vols -e BORG_PASSPHRASE=ci-start-test -e INIT_REPO=true -e STRICT_INIT=true \
             -e CRON=false ${{ env.IMAGE }}
-          timeout 60 bash -c 'until docker logs test-startup2 2>&1 | grep -q "crond (busybox"; do sleep 1; done'
+          timeout 60 bash -c 'until docker logs test-startup2 2>&1 | grep -q "crond (busybox"; do sleep 1; done' ||
+            { docker logs test-startup2; exit 1; }
           docker logs test-startup2 2>&1 | grep -q "INIT_REPO: done" || { echo "Second INIT_REPO failed"; exit 1; }
 
       - name: Invalid borgmatic config is reported at startup
@@ -825,6 +831,138 @@ jobs:
           sudo test -f /tmp/su-ssh/id_ed25519 || { echo "Key not generated"; exit 1; }
           sudo grep -q "^example.org ssh-ed25519" /tmp/su-ssh/known_hosts || { echo "known_hosts line missing"; exit 1; }
           docker exec test-ssh python3 -c "import six"
+
+      - name: SSH host key warnings (checking off, changed key, fail mode)
+        run: |
+          mkdir -p /tmp/hk/cfg /tmp/hk/ssh
+          cat > /tmp/hk/cfg/config.yaml <<'CFG'
+          source_directories: [/etc/hostname]
+          repositories:
+            - path: ssh://root@test-hk-srv/root/repo
+              label: r
+          archive_name_format: 'hk-{now:%Y-%m-%dT%H:%M:%S.%f}'
+          CFG
+          docker network create test-hk-net
+          # Repository server with two host keys, and a sink for Apprise notifications
+          docker run -d --name test-hk-srv --network test-hk-net --entrypoint sh ${{ env.IMAGE }} -c '
+            apk add -q openssh-server && sed -i "s/^root:!/root:*/" /etc/shadow &&
+            ssh-keygen -q -t ed25519 -N "" -f /etc/ssh/key_a && ssh-keygen -q -t ed25519 -N "" -f /etc/ssh/key_b &&
+            /usr/sbin/sshd -h /etc/ssh/key_a &&
+            exec python3 -u -c "
+          import http.server as s
+          class H(s.BaseHTTPRequestHandler):
+              def do_POST(self):
+                  print(self.rfile.read(int(self.headers[\"Content-Length\"])).decode())
+                  self.send_response(200); self.end_headers()
+          s.HTTPServer((\"\", 8000), H).serve_forever()
+          "'
+          timeout 90 bash -c 'until docker exec test-hk-srv pgrep -x sshd >/dev/null 2>&1; do sleep 1; done'
+          docker run -d --name test-hk --network test-hk-net -v /tmp/hk/cfg:/etc/borgmatic.d -v /tmp/hk/ssh:/root/.ssh \
+            -e CRON=false -e BORG_PASSPHRASE=${{ env.BORG_CI_PASSPHRASE }} -e BORG_REMOTE_PATH=/usr/local/bin/borg \
+            -e GENERATE_SSH_KEY=true -e SSH_KEYSCAN_HOSTS=test-hk-srv ${{ env.IMAGE }}
+          timeout 90 bash -c 'until docker logs test-hk 2>&1 | grep -q "crond (busybox"; do sleep 1; done'
+          docker exec test-hk cat /root/.ssh/id_ed25519.pub | \
+            docker exec -i test-hk-srv sh -c 'mkdir -p /root/.ssh && cat > /root/.ssh/authorized_keys'
+          docker exec test-hk borgmatic repo-create --encryption repokey
+
+          fail() { echo "FAILED: $1"; echo "$out"; exit 1; }
+          ssh_config() { docker exec test-hk sh -c "printf '%b' '$1' > /root/.ssh/config"; }
+          host_key() {
+            docker exec test-hk-srv sh -c "kill \$(cat /run/sshd.pid); sleep 1; /usr/sbin/sshd -h /etc/ssh/key_$1"
+            sleep 1
+          }
+          # backup [docker exec options]: a direct borgmatic call, as in many crontabs
+          backup() { rc=0; out=$(docker exec "$@" test-hk borgmatic create -v 0 2>&1) || rc=$?; }
+
+          # Keys match and checking is on: silent, healthy
+          backup
+          [ "$rc" = 0 ] || fail "clean backup failed"
+          echo "$out" | grep -q "ssh-check" && fail "warned with nothing wrong"
+          docker exec test-hk healthcheck || fail "unhealthy with nothing wrong"
+
+          # The check reads the config on every call, so it must not run the user's hooks
+          docker exec test-hk sh -c 'printf "commands:\n  - before: configuration\n    run: [touch /tmp/hook-ran]\n  - before: repository\n    run: [touch /tmp/hook-ran]\n" >> /etc/borgmatic.d/config.yaml'
+          docker exec test-hk ssh-host-key-check
+          docker exec test-hk test -e /tmp/hook-ran && fail "the host key check ran the user's hooks"
+          docker exec test-hk sed -i '/^commands:/,$d' /etc/borgmatic.d/config.yaml
+
+          # Checking turned off
+          ssh_config 'Host *\n  StrictHostKeyChecking no\n'
+          backup
+          [ "$rc" = 0 ] || fail "warning must not stop the backup"
+          echo "$out" | grep -q "checking is OFF" || fail "no warning for StrictHostKeyChecking no"
+          echo "$out" | grep -q "HOST KEY CHANGED" && fail "reported a change that did not happen"
+          docker exec test-hk healthcheck && fail "healthy with checking off"
+          docker exec -e SSH_HOST_KEY_HEALTHCHECK=false test-hk healthcheck || fail "healthcheck opt-out ignored"
+          ssh_config 'Host *\n  StrictHostKeyChecking accept-new\n  UserKnownHostsFile /dev/null\n'
+          backup
+          echo "$out" | grep -q "checking is OFF" || fail "no warning for accept-new with /dev/null"
+
+          # The server's key changes while checking is off: the backup still runs, loudly
+          ssh_config 'Host *\n  StrictHostKeyChecking no\n'
+          host_key b
+          backup -e SSH_HOST_KEY_NOTIFY_URL=json://test-hk-srv:8000
+          [ "$rc" = 0 ] || fail "warn mode stopped the backup"
+          echo "$out" | grep -q "\[ssh-check\] WARNING: root@test-hk-srv: SSH HOST KEY CHANGED" || fail "change not detected"
+          docker logs test-hk-srv 2>&1 | grep -q "SSH HOST KEY CHANGED" || fail "no notification"
+          backup -e SSH_HOST_KEY_CHECK=fail
+          [ "$rc" = 78 ] || fail "fail mode should exit 78, got $rc"
+          echo "$out" | grep -q "Error running actions\|Repository:" && fail "borgmatic ran in fail mode"
+          backup -e SSH_HOST_KEY_CHECK=off
+          echo "$out" | grep -q "ssh-check" && fail "SSH_HOST_KEY_CHECK=off ignored"
+
+          # Also seen at startup, and through borgmatic-start
+          docker restart test-hk
+          timeout 90 bash -c 'until docker logs test-hk 2>&1 | grep -q "SSH HOST KEY CHANGED"; do sleep 1; done'
+          out=$(docker exec test-hk borgmatic-start create -v 0 2>&1)
+          echo "$out" | grep -q "SSH HOST KEY CHANGED" || fail "borgmatic-start did not warn"
+
+          # Checking forced off in BORG_RSH, no ssh config: the probe must override it
+          ssh_config ''
+          backup -e "BORG_RSH=ssh -o StrictHostKeyChecking=no"
+          echo "$out" | grep -q "checking is OFF" || fail "BORG_RSH option not seen"
+          echo "$out" | grep -q "SSH HOST KEY CHANGED" || fail "BORG_RSH option hid the change from the probe"
+
+          # Checking on and the key changed: warned, and the health check says why
+          backup
+          [ "$rc" != 0 ] || fail "ssh should refuse the changed key"
+          echo "$out" | grep -q "\[ssh-check\] WARNING.*SSH HOST KEY CHANGED" || fail "change not reported"
+          out=$(docker exec test-hk healthcheck) && fail "healthy with a changed key"
+          echo "$out" | grep -q "SSH HOST KEY CHANGED" || fail "healthcheck reason missing"
+
+          # An unreachable server does not clear the finding
+          docker exec test-hk-srv sh -c 'kill $(cat /run/sshd.pid)'
+          backup
+          docker exec test-hk healthcheck && fail "outage cleared the finding"
+
+          # A second config reaching the same host with checking off is not hidden,
+          # -c is honoured with its value attached, and a removed config is forgotten
+          docker exec test-hk-srv /usr/sbin/sshd -h /etc/ssh/key_a
+          sleep 1
+          docker exec test-hk sh -c 'sed "/^repositories:/i ssh_command: ssh -o StrictHostKeyChecking=no" \
+            /etc/borgmatic.d/config.yaml > /etc/borgmatic.d/a-off.yaml'
+          out=$(docker exec test-hk ssh-host-key-check 2>&1)
+          echo "$out" | grep -q "checking is OFF" || fail "second config for the same host hidden"
+          out=$(docker exec test-hk borgmatic -c/etc/borgmatic.d/config.yaml list 2>&1)
+          echo "$out" | grep -q "ssh-check" && fail "-cPATH was ignored"
+          out=$(docker exec test-hk borgmatic --ssh-command "ssh -o StrictHostKeyChecking=no" list 2>&1)
+          echo "$out" | grep -q "checking is OFF" || fail "--ssh-command not seen"
+          docker exec test-hk find /etc/borgmatic.d/a-off.yaml -delete
+          docker exec test-hk ssh-host-key-check
+          docker exec test-hk healthcheck || fail "removed config still counted"
+          # --json output stays clean while warnings go to stderr
+          docker exec -e "BORG_RSH=ssh -o StrictHostKeyChecking=no" test-hk borgmatic list --json 2>/dev/null \
+            | python3 -m json.tool > /dev/null || fail "--json output polluted"
+          docker exec test-hk-srv sh -c 'kill $(cat /run/sshd.pid)'
+          sleep 1
+
+          # Old key back: silent and healthy again
+          docker exec test-hk-srv /usr/sbin/sshd -h /etc/ssh/key_a
+          sleep 1
+          backup
+          [ "$rc" = 0 ] || fail "backup failed after the key was restored"
+          echo "$out" | grep -q "ssh-check" && fail "still warning after the key was restored"
+          docker exec test-hk healthcheck || fail "still unhealthy after the key was restored"
 
       # ---------------------------------------------------------------
       # FILE__VARNAME secret injection (init-envfile S6 service)
@@ -867,7 +1005,7 @@ jobs:
         run: |
           docker rm -f \
             test-versions test-pkgs-fail test-strict test-cron-bad test-cron-bad-strict test-cron-empty \
-            test-health test-lock test-stop test-startup test-startup2 test-badcfg test-badcfg-off test-ssh \
+            test-health test-lock test-stop test-startup test-startup2 test-badcfg test-badcfg-off test-ssh test-hk test-hk-srv \
             test-cron \
             test-cron-default \
             test-cron-false \

@@ -185,6 +185,7 @@ Other built-in monitors (Uptime Kuma, ntfy, Zabbix and more) are listed in [docs
 | `INIT_REPO`, `ENCRYPTION`, `BACKUP_ON_START`, `VALIDATE_CONFIG`, `GENERATE_SSH_KEY`, `SSH_KNOWN_HOSTS`, `SSH_KEYSCAN_HOSTS`, `EXTRA_PIP` | Create the repository, backup at start, validate config, SSH key and host keys, pip packages; see [docs/options.md](docs/options.md) | — |
 | `S6_CMD_WAIT_FOR_SERVICES` | Baked in as `1`: s6 starts the cron service before the container is "up". Leave it set | `1` |
 | `STRICT_INIT` | Boolean: a failed package install, invalid `CRON`, missing secret file or failing init script stops the container with exit code 1 | — |
+| `SSH_HOST_KEY_CHECK` | `warn`, `fail`, `off`: [host keys](docs/ssh-host-keys.md) | `warn` |
 
 Booleans accept `true`, `1`, `yes` or `on`, in any case. Failed installs are otherwise logged and cron still starts. Full reference: [docs/options.md](docs/options.md).
 

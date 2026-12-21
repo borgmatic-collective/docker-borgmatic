@@ -2,7 +2,7 @@
 
 ## One scheduled run
 
-`crond` starts `borgmatic-start`, a small wrapper that runs borgmatic in the background and waits for it. borgmatic then works through the hooks and actions you configured. Which hooks run is entirely your borgmatic config: the shipped [`data/borgmatic.d/config.yaml`](../data/borgmatic.d/config.yaml) only echoes text, and the Docker stop/start scripts are examples you opt into ([hook scripts](../README.md#hook-scripts)).
+`crond` starts `borgmatic-start`, a small wrapper that runs borgmatic in the background and waits for it. Before borgmatic starts, the image checks [SSH host keys](ssh-host-keys.md); with `SSH_HOST_KEY_CHECK=fail` a problem ends the run with exit 78 and no hooks. borgmatic then works through the hooks and actions you configured. Which hooks run is entirely your borgmatic config: the shipped [`data/borgmatic.d/config.yaml`](../data/borgmatic.d/config.yaml) only echoes text, and the Docker stop/start scripts are examples you opt into ([hook scripts](../README.md#hook-scripts)).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="diagrams/run-lifecycle-dark.svg">

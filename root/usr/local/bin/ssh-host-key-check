@@ -1,0 +1,307 @@
+#!/usr/local/bin/python3 -I
+"""Warn about SSH host key problems for the remote repositories borgmatic uses.
+
+Two things are reported for every ssh:// (or user@host:path) repository:
+  * strict host key checking is turned off, so a changed key would not stop a backup
+  * the host key the server sends does not match known_hosts
+
+Run by /usr/local/bin/borgmatic before each run, and by init-borgmatic at
+startup (--startup). Arguments after `--` are the borgmatic command line.
+
+  SSH_HOST_KEY_CHECK       warn (default), fail (do not run borgmatic), off
+  SSH_HOST_KEY_NOTIFY_URL  Apprise URL(s), space separated, told about problems
+
+Problems are recorded in STATE_DIR for the health check. Exit status: 78 when
+fail mode should stop the run, otherwise 0.
+"""
+
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+from ruamel.yaml import YAML
+
+PREFIX = "[ssh-check]"
+STATE_DIR = "/run/docker-borgmatic/ssh-problems"
+BORGMATIC = "/usr/local/bin/borgmatic.bin"
+BLOCK = 78
+
+# These come before the user's own options: for ssh the first value wins.
+# No authentication is attempted, only the key exchange.
+PROBE_OPTIONS = [
+    "StrictHostKeyChecking=yes",
+    "BatchMode=yes",
+    "PreferredAuthentications=none",
+    "ConnectTimeout=10",
+    "UpdateHostKeys=no",
+    "ControlPath=none",
+    "LogLevel=ERROR",
+]
+
+
+def log(message):
+    print(f"{PREFIX} {message}", file=sys.stderr, flush=True)
+
+
+def run(command, timeout):
+    """Run a command without touching stdin; None if it cannot be run."""
+    try:
+        return subprocess.run(
+            command,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def skip_run(args):
+    """True for borgmatic calls that never contact a repository."""
+    if {"-h", "--help", "--version", "--bash-completion", "--fish-completion"} & set(args):
+        return True
+    return any(a == "config" and b in ("show", "validate", "generate") for a, b in zip(args, args[1:]))
+
+
+def config_arguments(args):
+    """The options of a borgmatic command line that change what is checked."""
+    kept = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if arg.startswith(("--config=", "--override=", "--ssh-command=")) or re.match(r"-c[^-]", arg):
+            kept.append(arg)
+        elif arg == "--ssh-command":
+            kept += args[index - 1 : index + 1]
+            index += 1
+        elif arg in ("-c", "--config", "--override"):
+            values = []
+            while index < len(args) and not args[index].startswith("-"):
+                value = args[index]
+                if arg == "--override":
+                    is_value = "=" in value
+                else:
+                    is_value = value.endswith((".yaml", ".yml")) or os.path.exists(value)
+                if not is_value:
+                    break
+                values.append(value)
+                index += 1
+            if values:
+                kept += [arg, *values]
+    return kept
+
+
+def load_configs(args):
+    # Not `config show`: that runs the user's command hooks (stop containers,
+    # ping monitors), and `config validate` runs none.
+    result = run([BORGMATIC, *config_arguments(args), "config", "validate", "--show"], 60)
+    if result is None or result.returncode != 0:
+        return []  # borgmatic reports its own config errors
+    # One YAML document per config (no leading `---` for a single one), then a
+    # "summary:" or "All configuration files are valid" trailer.
+    documents = re.split(r"^(?:summary:|All configuration files are valid)$", result.stdout, flags=re.MULTILINE)[0]
+    return [config for config in YAML(typ="safe", pure=True).load_all(documents) if config]
+
+
+def parse_repository(path):
+    """(user, host, port) for a repository reached over SSH, else None."""
+    match = re.match(r"ssh://(?:([^@/]+)@)?(\[[^\]]+\]|[^/:]+)(?::(\d+))?(?:/|$)", path)
+    if not match:
+        if "://" in path:
+            return None
+        match = re.match(r"(?:([^@/:]+)@)?(\[[^\]]+\]|[^/:@]+):()", path)
+        if not match:
+            return None
+    user, host, port = match.groups()
+    return user, host.strip("[]"), port or None
+
+
+def targets(configs, verbose):
+    """{name: [ssh argv, ...]}, each argv built the way Borg builds its ssh call.
+
+    Configs can reach the same host with different SSH commands: all are kept.
+    """
+    found = {}
+    for config in configs:
+        rsh = config.get("ssh_command") or os.environ.get("BORG_RSH") or "ssh"
+        for repository in config.get("repositories") or []:
+            path = repository.get("path", "") if isinstance(repository, dict) else str(repository)
+            parsed = parse_repository(path)
+            if not parsed:
+                continue
+            user, host, port = parsed
+            destination = f"{user}@{host}" if user else host
+            name = f"{destination}:{port}" if port else destination
+            try:
+                argv = shlex.split(rsh)
+            except ValueError:
+                argv = []
+            if not argv or os.path.basename(argv[0]) != "ssh":
+                if verbose:
+                    log(f"NOTE: {name}: the SSH command is not plain ssh, so its host key is not checked.")
+                continue
+            if port:
+                argv += ["-p", port]
+            argv.append(destination)
+            commands = found.setdefault(name, [])
+            if argv not in commands:
+                commands.append(argv)
+    return found
+
+
+def disabled_reason(argv):
+    """Why a changed key would be accepted with this ssh command, or None."""
+    result = run([argv[0], "-G", *argv[1:]], 30)
+    if result is None or result.returncode != 0:
+        return None
+    options = dict(line.split(" ", 1) for line in result.stdout.splitlines() if " " in line)
+    checking = options.get("stricthostkeychecking", "")
+    if checking in ("false", "no", "off"):
+        return "StrictHostKeyChecking is off"
+    if checking == "accept-new":
+        files = f"{options.get('userknownhostsfile', '')} {options.get('globalknownhostsfile', '')}".split()
+        files = [os.path.expanduser(f) for f in files]
+        if "/dev/null" in files and not any(os.path.isfile(f) and os.path.getsize(f) for f in files):
+            return "known_hosts is /dev/null, so every key is accepted as new"
+    return None
+
+
+def probe(argv):
+    """('changed', details), ('ok', '') or ('unknown', '') when nothing could be learned."""
+    command = [argv[0]]
+    for option in PROBE_OPTIONS:
+        command += ["-o", option]
+    command += [a for a in argv[1:] if a != "-q"]
+    result = run([*command, "true"], 30)
+    if result is None:
+        return "unknown", ""
+    output = result.stderr
+    if "REMOTE HOST IDENTIFICATION HAS CHANGED" in output or "REVOKED HOST KEY" in output:
+        lines = [line.strip() for line in output.splitlines()]
+        details = [line for line in lines if line.startswith(("SHA256:", "Offending "))]
+        return "changed", " ".join(details)
+    # Anything that got past the key exchange, or a key not in known_hosts at
+    # all (not a change: with checking on, the backup itself fails).
+    if result.returncode == 0 or "Permission denied" in output or "host key is known" in output:
+        return "ok", ""
+    return "unknown", ""
+
+
+def state_file(name):
+    return os.path.join(STATE_DIR, re.sub(r"[^A-Za-z0-9@._-]", "_", name))
+
+
+def read_state(name):
+    try:
+        with open(state_file(name), encoding="utf-8") as handle:
+            return handle.read().splitlines()
+    except OSError:
+        return []
+
+
+def write_state(name, problems):
+    try:
+        if problems:
+            os.makedirs(STATE_DIR, exist_ok=True)
+            with open(state_file(name), "w", encoding="utf-8") as handle:
+                handle.write("".join(f"{p}\n" for p in problems))
+        else:
+            os.remove(state_file(name))
+    except OSError:
+        pass  # only the health check depends on it
+
+
+def prune_state(names):
+    """Forget repositories that are no longer configured."""
+    keep = {os.path.basename(state_file(name)) for name in names}
+    try:
+        for entry in os.listdir(STATE_DIR):
+            if entry not in keep:
+                os.remove(os.path.join(STATE_DIR, entry))
+    except OSError:
+        pass
+
+
+def check(argv, name):
+    """The problems one ssh command has with one host."""
+    problems = []
+    reason = disabled_reason(argv)
+    if reason:
+        problems.append(
+            f"{name}: strict SSH host key checking is OFF ({reason}). A changed host key will not "
+            "stop backups. Use StrictHostKeyChecking accept-new or yes (check ~/.ssh/config, "
+            "ssh_command and BORG_RSH)."
+        )
+    status, details = probe(argv)
+    if status == "changed":
+        problems.append(
+            f"{name}: SSH HOST KEY CHANGED, it does not match known_hosts. Confirm the new "
+            f"fingerprint with whoever runs the server before replacing the old line. {details}".rstrip()
+        )
+    elif status == "unknown":
+        # Could not connect: keep an earlier finding rather than call it fixed.
+        problems += [p for p in read_state(name) if "HOST KEY CHANGED" in p]
+    return problems
+
+
+def notify(problems):
+    urls = os.environ.get("SSH_HOST_KEY_NOTIFY_URL", "").split()
+    if not urls:
+        return
+    body = "\n".join(problems)
+    title = f"borgmatic on {os.uname().nodename}: SSH host key warning"
+    result = run(["apprise", "--title", title, "--body", body, "--notification-type", "warning", *urls], 30)
+    if result is None or result.returncode != 0:
+        log("WARNING: could not send the notification to SSH_HOST_KEY_NOTIFY_URL.")
+
+
+def main():
+    args = sys.argv[1:]
+    startup = args[:1] == ["--startup"]
+    if startup:
+        args = args[1:]
+    if args[:1] == ["--"]:
+        args = args[1:]
+
+    mode = os.environ.get("SSH_HOST_KEY_CHECK", "").strip().lower() or "warn"
+    if mode in ("off", "false", "no", "0"):
+        return 0
+    if startup:
+        shutil.rmtree(STATE_DIR, ignore_errors=True)
+    elif skip_run(args):
+        return 0
+
+    configs = load_configs(args)
+    found = targets(configs, startup)
+    if configs and not config_arguments(args):
+        prune_state(found)
+
+    problems = []
+    for name, commands in found.items():
+        of_host = list(dict.fromkeys(p for argv in commands for p in check(argv, name)))
+        write_state(name, of_host)
+        problems += of_host
+    if not problems:
+        return 0
+
+    for problem in problems:
+        log(f"WARNING: {problem}")
+    notify(problems)
+    if mode == "fail" and not startup:
+        log("SSH_HOST_KEY_CHECK=fail: not running borgmatic.")
+        return BLOCK
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as error:  # a broken check must never stop a backup
+        log(f"NOTE: the host key check itself failed ({error!r}); carrying on.")
+        sys.exit(0)
