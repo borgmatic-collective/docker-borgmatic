@@ -43,18 +43,31 @@ checks:
 
 # Stop containers before backing up, restart them after (and on error).
 # Requires DOCKERCLI=true and /var/run/docker.sock mounted.
-# Use before/after everything so containers are not left stopped if the backup fails.
+# "when: [create]" limits this to backups, so commands like repo-list leave
+# containers running. "configuration" runs once for all repositories in this file.
 commands:
-    - before: everything
+    - before: configuration
+      when:
+          - create
       run:
           - echo "Stopping containers."
           - /etc/borgmatic.d/before-backup
 
-    - after: everything
+    - after: configuration
+      when:
+          - create
+      states:
+          - finish
+          - fail
+      run:
+          - /etc/borgmatic.d/after-backup
+
+    - after: configuration
+      when:
+          - create
       states:
           - finish
       run:
-          - /etc/borgmatic.d/after-backup
           - echo "Backup created."
 
     - after: everything

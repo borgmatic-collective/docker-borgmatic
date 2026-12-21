@@ -1,5 +1,5 @@
 #!/bin/bash
-# Start a compose stack after a borgmatic run completes.
+# Start a compose stack after a borgmatic backup completes.
 #
 # Requires:
 #   - DOCKERCLI=true in your borgmatic container environment
@@ -9,11 +9,12 @@
 # containers that were previously running — it will not recreate, pull,
 # or start services that were already stopped before the backup began.
 #
-# Wire this up with states: [finish, fail] in your borgmatic config so
+# Wire this up with when: [create] and states: [finish, fail] so
 # containers are never left stopped even when a backup errors:
 #
 #   commands:
-#     - after: everything
+#     - after: configuration
+#       when: [create]
 #       states: [finish, fail]
 #       run:
 #           - /borgscripts/docker-start.sh

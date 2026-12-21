@@ -1,5 +1,13 @@
 #!/bin/bash
-# Stop containers that carry the backup label before a borgmatic run.
+# Stop containers that carry the backup label before a borgmatic backup.
+#
+# Wire this up with when: [create] so other commands leave containers running:
+#
+#   commands:
+#     - before: configuration
+#       when: [create]
+#       run:
+#           - /borgscripts/docker-stop.sh
 #
 # Requires:
 #   - DOCKERCLI=true in your borgmatic container environment
