@@ -137,7 +137,7 @@ jobs:
         run: |
           find root -type f \( -name "run" -o -name "finish" \) \
             -exec shellcheck --shell=bash --exclude=SC1091 {} +
-          shellcheck --shell=bash --exclude=SC1091 root/usr/local/bin/borgmatic root/usr/local/bin/borgmatic-start root/usr/local/bin/healthcheck root/usr/local/lib/docker-borgmatic/common.sh
+          shellcheck --shell=bash --exclude=SC1091 root/usr/local/bin/borgmatic root/usr/local/bin/borgmatic-start root/usr/local/bin/healthcheck root/usr/local/lib/docker-borgmatic/cron-bin/borgmatic root/usr/local/lib/docker-borgmatic/common.sh
           shellcheck --shell=bash scripts/check-python-version-sync.sh
           shellcheck --shell=bash scripts/test-backup-restore.sh
 
@@ -484,6 +484,23 @@ jobs:
           echo "$logs"
           echo "$logs" | grep -q "WARNING: Your cron job calls 'borgmatic' directly" || \
             { echo "Expected warning not found"; exit 1; }
+
+      - name: A cron job calling borgmatic runs borgmatic-start; docker exec does not
+        run: |
+          printf '#!/bin/sh\necho "stub-ran $* job=$JOBVAR stdin=$(cat)"\n' > /tmp/borgmatic.bin
+          chmod +x /tmp/borgmatic.bin
+          docker run -d --name test-reroute -v /tmp/borgmatic.bin:/usr/local/bin/borgmatic.bin:ro \
+            -e CRON="* * * * *" -e "CRON_COMMAND=echo piped | JOBVAR=kept borgmatic create" ${{ env.IMAGE }}
+          timeout 100 bash -c \
+            'until docker logs test-reroute 2>&1 | grep -q "stub-ran create job=kept stdin=piped"; do sleep 2; done' || \
+            { docker logs test-reroute; exit 1; }
+          docker logs test-reroute 2>&1 | grep -q "running 'borgmatic-start' instead" || \
+            { echo "Redirect warning missing"; docker logs test-reroute; exit 1; }
+          timeout 30 bash -c \
+            'until docker exec test-reroute test -s /root/.local/state/borgmatic/last-success; do sleep 1; done'
+          if docker exec test-reroute borgmatic list 2>&1 | grep -q "instead"; then
+            echo "docker exec was redirected"; exit 1
+          fi
 
       - name: borgmatic-start in CRON_COMMAND does not trigger warning
         run: |
@@ -1011,6 +1028,7 @@ jobs:
             test-cron-false \
             test-warn \
             test-no-warn \
+            test-reroute \
             test-extra-cron \
             test-custom-init \
             test-timestamps \

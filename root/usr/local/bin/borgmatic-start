@@ -2,6 +2,10 @@
 
 . /usr/local/lib/docker-borgmatic/common.sh
 
+# Take the cron redirect off PATH, so that `borgmatic` below, and any call from a
+# borgmatic hook, is borgmatic itself and not this script again.
+PATH="${PATH//\/usr\/local\/lib\/docker-borgmatic\/cron-bin:/}"
+
 prefix="[borgmatic-start]"
 state_dir=/root/.local/state/borgmatic
 child=""
@@ -63,7 +67,8 @@ if [ -n "${NICE}" ]; then
   fi
 fi
 
-"${cmd[@]}" &
+# <&0: a background job would otherwise read /dev/null, not piped input.
+"${cmd[@]}" <&0 &
 child=$!
 wait "$child"
 status=$?
