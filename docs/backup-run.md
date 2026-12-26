@@ -13,15 +13,15 @@ Optional parts are dashed. Steps 3, 4, 6, 7 and 8 only happen if you configured 
 
 | Step | What happens | Evidence |
 | :---: | --- | --- |
-| 1 | `crond` runs the schedule. The default command is `borgmatic-start --stats -v 0 2>&1` | `svc-cron/run:75,91`, `svc-cron/run:138` |
-| 2 | `borgmatic-start` starts `borgmatic "$@"` in the background and `wait`s for it | `root/usr/local/bin/borgmatic-start:66-68` |
+| 1 | `crond` runs the schedule. The default command is `borgmatic-start --stats -v 0 2>&1` | `svc-cron/run:75,91`, `svc-cron/run:141` |
+| 2 | `borgmatic-start` starts `borgmatic "$@"` in the background and `wait`s for it | `root/usr/local/bin/borgmatic-start:71-73` |
 | 3 | borgmatic sends the Healthchecks "start" ping | README "Healthchecks.io", [upstream hook order](https://torsion.org/borgmatic/reference/configuration/command-hooks/#order-of-execution), borgmatic 2.2.2 `commands/borgmatic.py` |
 | 4 | A `before: configuration` hook with `when: [create]` runs `docker-stop.sh`, which stops every running container labelled `backup` (60 s per container) | `data/borgscripts/docker-stop.sh`, README "docker-stop.sh" |
 | 5 | Database dumps (`postgresql_databases` and friends) and `borg create`, then prune and check as configured | README "Native database backup", [upstream backup your databases](https://torsion.org/borgmatic/how-to/backup-your-databases/) |
 | 6 | `after: configuration` with `when: [create]` and `states: [finish, fail]` runs `docker-start.sh`, which restarts the compose stack with `docker compose start` | `data/borgscripts/docker-start.sh:12-20,31`, borgmatic 2.2.2 `commands/borgmatic.py` |
 | 7 | On success: a finish ping, plus Apprise if `states` includes `finish` | README "Healthchecks.io" and "Notifications with Apprise" |
 | 8 | On error: a fail ping and Apprise alerts | README "Notifications with Apprise" |
-| 9 | borgmatic exits and `borgmatic-start` ends with borgmatic's exit status (and records the success time for `HEALTHCHECK_MAX_AGE`) | `root/usr/local/bin/borgmatic-start:66-83` |
+| 9 | borgmatic exits and `borgmatic-start` ends with borgmatic's exit status (and records the success time for `HEALTHCHECK_MAX_AGE`) | `root/usr/local/bin/borgmatic-start:71-88` |
 
 Upstream owns the hook semantics: the [command hooks reference](https://torsion.org/borgmatic/reference/configuration/command-hooks/) lists the order of execution and the `states` filter, and [monitor your backups](https://torsion.org/borgmatic/how-to/monitor-your-backups/) and the [Healthchecks reference](https://torsion.org/borgmatic/reference/configuration/monitoring/healthchecks/) cover the pings.
 
@@ -46,9 +46,9 @@ Upstream owns the hook semantics: the [command hooks reference](https://torsion.
 | 1 | Docker sends SIGTERM to PID 1 and starts the `stop_grace_period` timer (`10m` in the example compose file) | `docker-compose.yml:54` |
 | 2 | s6 stops `svc-cron`; `finish` logs `crond stopped by S6 shutdown (signal 15)` and keeps the container exit code | `svc-cron/finish:3-9` |
 | 3 | If a `borgmatic-start` process is running, `finish` sends it TERM (`pkill`) and polls until it has gone. `timeout-down` and `timeout-finish` are `0`, so s6 imposes no time limit of its own | `svc-cron/finish:10-21`, `svc-cron/timeout-down`, `svc-cron/timeout-finish` |
-| 4 | `borgmatic-start` forwards TERM to borgmatic | `borgmatic-start:10-16` |
+| 4 | `borgmatic-start` forwards TERM to borgmatic | `borgmatic-start:14-20` |
 | 5 | borgmatic releases its lock and exits. **Dotted: that is borgmatic and Borg behaviour, not shown by a file here** | README "Signal handling" |
-| 6 | `borgmatic-start` waits again if its first `wait` was interrupted by the signal, then exits with borgmatic's status | `borgmatic-start:68-83` |
+| 6 | `borgmatic-start` waits again if its first `wait` was interrupted by the signal, then exits with borgmatic's status | `borgmatic-start:73-88` |
 | 7 | `finish` sees no `borgmatic-start`, prints `borgmatic finished.` and exits 0, so shutdown completes | `svc-cron/finish:17-21` |
 | 8 | Docker kills PID 1 itself when `stop_grace_period` runs out. **Dotted: Docker behaviour, see [`docker stop`](https://docs.docker.com/reference/cli/docker/container/stop/)** | `docker-compose.yml:54` |
 

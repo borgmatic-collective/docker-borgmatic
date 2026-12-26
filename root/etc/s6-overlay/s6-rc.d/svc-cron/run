@@ -104,18 +104,19 @@ fi
 
 crontab=$(crontab -l)
 
-# Warn if borgmatic is called directly instead of borgmatic-start, which means
-# SIGTERM from docker stop will not be forwarded and can leave repository locks behind.
+# Cron jobs that call 'borgmatic' get borgmatic-start instead (cron-bin is on
+# PATH for cron only, so `docker exec` is unaffected). Say so at startup.
 active_crontab=$(echo "$crontab" | grep -v '^#')
-if echo "$active_crontab" | grep -qE '\bborgmatic\b' && \
-   ! echo "$active_crontab" | grep -q 'borgmatic-start'; then
+# borgmatic as a word of its own, so not borgmatic-start or /etc/borgmatic.d.
+direct_call='(^|[[:space:];&|("'\''])(/usr(/local)?/bin/)?borgmatic([[:space:];&|)"'\'']|$)'
+if echo "$active_crontab" | grep -qE "$direct_call"; then
   printf '%s\n' \
     "------------------------------------------------------------" \
     "WARNING: Your cron job calls 'borgmatic' directly." \
-    "Use 'borgmatic-start' instead to ensure SIGTERM is forwarded" \
-    "to borgmatic when the container is stopped. Without this," \
-    "a running backup will be killed immediately rather than" \
-    "allowed to finish, which can leave repository locks behind." \
+    "Cron jobs run 'borgmatic-start' in its place, so that a running" \
+    "backup is stopped cleanly and the health check sees it. Please" \
+    "change your crontab. A call by full path (/usr/local/bin/borgmatic)" \
+    "is not redirected." \
     "" \
     "  Change:  borgmatic --stats -v 0 2>&1" \
     "  To:      borgmatic-start --stats -v 0 2>&1" \
@@ -123,6 +124,8 @@ if echo "$active_crontab" | grep -qE '\bborgmatic\b' && \
 fi
 
 echo -e "Cron job set as: \n$crontab\n"
+
+export PATH="/usr/local/lib/docker-borgmatic/cron-bin:$PATH"
 
 # BACKUP_ON_START: one backup now, started from a subshell so it is not a child
 # of crond (the finish script waits for it on docker stop, like a cron run).

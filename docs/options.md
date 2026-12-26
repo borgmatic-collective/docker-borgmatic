@@ -41,7 +41,7 @@ Every variable this image reads. For Borg and borgmatic's own environment variab
 
 The image has a `HEALTHCHECK` (`Dockerfile:115-119`, script `root/usr/local/bin/healthcheck`): every 60 s it passes while `crond` runs and no [SSH host key problem](ssh-host-keys.md) is recorded. The five-minute start period covers package installs. With `HEALTHCHECK_MAX_AGE` it also fails when the last successful `borgmatic-start` run (a timestamp in `/root/.local/state/borgmatic/last-success`, on the state volume) is older than the limit. Any `borgmatic-start` invocation that exits 0 counts, including `list`; use one dedicated cron job per kind of work if that matters. A stale or absent container-wide health status only matters if something reads it (Compose `depends_on: condition: service_healthy`, autoheal tools, monitoring).
 
-The shared option behaviours (lock, jitter, nice) only apply to commands that go through `borgmatic-start`, which is the default cron command. A one-shot `docker run IMAGE borgmatic ...` calls `borgmatic` directly and is unaffected. Variables are read from the container environment, so set them on the container, not with `docker exec -e`.
+The shared option behaviours (lock, jitter, nice) only apply to commands that go through `borgmatic-start`, which is the default cron command. Cron jobs that call `borgmatic` are redirected to it. A one-shot `docker run IMAGE borgmatic ...` calls `borgmatic` directly and is unaffected. Variables are read from the container environment, so set them on the container, not with `docker exec -e`.
 
 ## Failure handling and `STRICT_INIT`
 

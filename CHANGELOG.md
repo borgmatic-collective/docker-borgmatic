@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
 ## Unreleased
 
+### Changed
+
+- A cron job that calls `borgmatic` now runs `borgmatic-start`, so `docker stop` handling, `HEALTHCHECK_MAX_AGE`, `BORGMATIC_LOCK`, `CRON_JITTER`, `NICE` and `IONICE` apply to it. A warning is logged, and any successful run of such a job, `list` or `check` included, now counts for `HEALTHCHECK_MAX_AGE`; `docker exec`, one-shot commands and calls by full path are unchanged.
+
 ### Added
 
 - `STRICT_INIT` (boolean): a failed package install, invalid `CRON`/`EXTRA_CRON` schedule, missing secret file or failing custom init script stops the container with exit code 1. Off by default. See `docs/options.md`.

@@ -11,7 +11,7 @@ The [`Dockerfile`](../Dockerfile) is multi-stage and multi-arch (`linux/amd64`, 
 | System packages | Borg runtime libraries, database clients (MariaDB, PostgreSQL, MongoDB, SQLite), `fuse`, `sshfs`, `btrfs-progs`, `openssh-client`, `curl` and others, in their own cacheable layer | `Dockerfile:52-77` |
 | S6 overlay | Four tarballs downloaded with `ADD --checksum` (the build fails if a download does not match the pinned SHA-256) and unpacked over `/`. `scripts/update-s6-checksums.sh` rewrites the hashes after a version bump | `Dockerfile:79-94` |
 | Python packages | `requirements.txt` installed with `uv pip install --require-hashes`. Then `borgmatic-bash-completion` is added and the borgmatic entry point is renamed to `borgmatic.bin` | `Dockerfile:96-107` |
-| Overlay files | `root/` copied over `/` with mode `744`. This supplies the s6 services, `borgmatic-start`, `ssh-host-key-check`, and a small `borgmatic` wrapper that runs that check and then `exec`s `borgmatic.bin` | `Dockerfile:109`, `root/usr/local/bin/borgmatic` |
+| Overlay files | `root/` copied over `/` with mode `744`. This supplies the s6 services, `borgmatic-start`, `ssh-host-key-check`, the cron-only `cron-bin/borgmatic` redirect, and a small `borgmatic` wrapper that runs that check and then `exec`s `borgmatic.bin` | `Dockerfile:109`, `root/usr/local/bin/borgmatic` |
 | Volumes and entrypoint | Three `VOLUME`s (borgmatic state, Borg config, Borg cache), `ENTRYPOINT ["/init"]`, and a `HEALTHCHECK` | `Dockerfile:111-121` |
 
 The image carries `org.opencontainers.image.*` labels (`Dockerfile:37-41`); `REVISION` is a build arg for the commit. S6 behaviour is tuned by `ENV` at `Dockerfile:43-50`. `S6_KILL_GRACETIME` and `S6_SERVICES_GRACETIME` keep their s6-overlay defaults (3000 ms each); [what `docker stop` does](backup-run.md#what-docker-stop-does) explains how a running backup is waited for anyway.
@@ -46,7 +46,7 @@ Publishing is done by GitHub Actions: after the "Docker CI" workflow succeeds on
 
 The schedule is checked for five fields or an `@macro`; an invalid one is logged as an error (fatal with `STRICT_INIT`). `CRON_COMMAND` must be one line, and it is ignored (with a warning) unless `CRON` is set.
 
-A crontab that calls `borgmatic` directly instead of `borgmatic-start` produces a startup warning, because SIGTERM would not be forwarded (`svc-cron/run:107-123`). The cron expression syntax itself is BusyBox `crond`, not borgmatic.
+A cron job that calls `borgmatic` runs `borgmatic-start` instead: cron jobs (and `BACKUP_ON_START`) have `/usr/local/lib/docker-borgmatic/cron-bin` first on `PATH`. A warning is logged on each run, and at startup if the crontab names `borgmatic`. A call by full path is not redirected. The cron expression syntax itself is BusyBox `crond`, not borgmatic.
 
 ## What the container touches
 

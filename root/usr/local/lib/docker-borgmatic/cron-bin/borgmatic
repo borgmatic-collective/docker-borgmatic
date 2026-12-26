@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# On PATH only for cron jobs (svc-cron/run): a job that calls 'borgmatic' runs
+# borgmatic-start, so stop handling and the health check work for it.
+# The warning goes to the container log, not into the job's own output.
+{ echo "[borgmatic] WARNING: a cron job calls 'borgmatic'; running 'borgmatic-start' instead. Please change it in your crontab." > /proc/1/fd/1; } 2> /dev/null || true
+# Through bash, not the script's with-contenv shebang, which would reset the
+# environment and drop variables the cron job set.
+exec bash /usr/local/bin/borgmatic-start "$@"
